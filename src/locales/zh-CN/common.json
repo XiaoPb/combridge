@@ -103,5 +103,12 @@
     "loadingTimeoutDesc": "页面加载时间过长，请检查网络连接后重试",
     "loadFailed": "加载失败",
     "loadFailedDesc": "页面加载失败，请刷新页面重试"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "还原",
+    "close": "关闭",
+    "switchLanguage": "切换语言"
   }
 }

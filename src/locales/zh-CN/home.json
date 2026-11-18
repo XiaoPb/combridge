@@ -28,7 +28,8 @@
         "monitor": "数据监控",
         "version": "版本信息",
         "factory": "产测",
-        "threshold": "产测配置生成"
+        "threshold": "产测配置生成",
+        "debug": "调试"
       }
     },
     "gh3220": {
@@ -38,7 +39,9 @@
         "config": "配置",
         "monitor": "监控",
         "version": "版本",
-        "debug": "调试"
+        "debug": "调试",
+        "factory": "产测",
+        "threshold": "产测配置生成"
       }
     },
     "ota": {

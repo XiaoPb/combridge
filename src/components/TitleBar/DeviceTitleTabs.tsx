@@ -12,13 +12,16 @@ import { CHIP_PROFILES, getChipProfile, visibleTabs } from '../../devices/regist
  * ① 芯片切换器（用 AntD `<Segmented>`，自带 radiogroup 语义与键盘支持）
  * ② 当前芯片的页签列表（由 `profile.tabs` + 菜单可见性驱动）
  *
- * 原先 GH3036TitleTabs / Gh3220TitleTabs 两份实现已删除。
+ * 芯片来源以 URL `?chip=` 为准（与 DevicePage 一致），否则切换芯片后
+ * 标题栏仍停留在旧芯片，页签与内容不同步。
  */
-const DeviceTitleTabs: React.FC<{ chipId: string }> = ({ chipId }) => {
-  const { deviceChip, tabByChip, setDeviceChip, setDeviceTab } = usePageTabsStore();
+const DeviceTitleTabs: React.FC = () => {
+  const { deviceChip, tabByChip, setDeviceTab, openDevice } = usePageTabsStore();
   const { menuVisibility } = useMenuVisibilityStore();
 
-  const activeChip = getChipProfile(chipId ?? deviceChip);
+  // 以 store 为唯一权威（与 DevicePage 一致）：URL 只负责首屏恢复，
+  // 由 DevicePage 负责回写，避免两处各自推导导致标题栏与内容区不一致。
+  const activeChip = getChipProfile(deviceChip);
   const { t } = useTranslation(activeChip.ns);
 
   const tabVisibility = menuVisibility.home[activeChip.id as keyof typeof menuVisibility.home]
@@ -31,6 +34,22 @@ const DeviceTitleTabs: React.FC<{ chipId: string }> = ({ chipId }) => {
     return tabs[0]?.key ?? '';
   })();
 
+  const handleChipChange = (value: string | number) => {
+    const chipId = String(value);
+    const next = getChipProfile(chipId);
+    const nextVisibility = menuVisibility.home[next.id as keyof typeof menuVisibility.home]
+      ?.tabs as Record<string, boolean> | undefined;
+    const nextTabs = visibleTabs(next, nextVisibility);
+    const remembered = tabByChip[next.id];
+    const nextTab =
+      remembered && nextTabs.some((tab) => tab.key === remembered)
+        ? remembered
+        : nextTabs[0]?.key ?? 'monitor';
+
+    // 一次写入芯片 + 页签；URL 由 DevicePage 同步，不在两处重复维护
+    openDevice(next.id, nextTab);
+  };
+
   return (
     <div className="title-tabs-container">
       <Segmented
@@ -40,7 +59,7 @@ const DeviceTitleTabs: React.FC<{ chipId: string }> = ({ chipId }) => {
           value: profile.id,
           label: profile.shortLabel,
         }))}
-        onChange={(value) => setDeviceChip(String(value))}
+        onChange={handleChipChange}
         aria-label={t('switchChip', { defaultValue: '切换芯片' })}
         style={{ marginRight: 12 }}
       />
@@ -73,3 +92,5 @@ const DeviceTitleTabs: React.FC<{ chipId: string }> = ({ chipId }) => {
 };
 
 export default DeviceTitleTabs;
+
+

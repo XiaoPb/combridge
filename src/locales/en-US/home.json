@@ -28,7 +28,8 @@
         "monitor": "Data Monitor",
         "version": "Version Info",
         "factory": "Factory Test",
-        "threshold": "Factory Config Generator"
+        "threshold": "Factory Config Generator",
+        "debug": "Debug"
       }
     },
     "gh3220": {
@@ -38,7 +39,9 @@
         "config": "Config",
         "monitor": "Monitor",
         "version": "Version",
-        "debug": "Debug"
+        "debug": "Debug",
+        "factory": "Factory Test",
+        "threshold": "Factory Config Generator"
       }
     },
     "ota": {

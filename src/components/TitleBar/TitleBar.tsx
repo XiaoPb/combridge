@@ -10,7 +10,6 @@ import {
   SunOutlined,
 } from '@ant-design/icons';
 import { useConfigStore } from '../../stores/configStore';
-import { usePageTabsStore } from '../../stores/pageTabsStore';
 import { useTheme } from '../../hooks';
 import { changeLanguage } from '../../i18n';
 import SerialTitleTabs from './SerialTitleTabs';
@@ -70,7 +69,6 @@ const TitleBar: React.FC = () => {
   const location = useLocation();
   const win = getCurrentWindow();
   const { isDark, toggleTheme } = useTheme();
-  const deviceChip = usePageTabsStore((s) => s.deviceChip);
   const [language, setLanguage] = useState<'zh-CN' | 'en-US'>('zh-CN');
   const [isMaximized, setIsMaximized] = useState(false);
   const { t } = useTranslation('common');
@@ -112,7 +110,7 @@ const TitleBar: React.FC = () => {
       case '/ble':
         return <BleTitleTabs />;
       case '/device':
-        return <DeviceTitleTabs chipId={deviceChip} />;
+        return <DeviceTitleTabs />;
       case '/dashboard':
         return <DashboardTitleTabs />;
       case '/protocol':
@@ -193,3 +191,5 @@ const TitleBar: React.FC = () => {
 };
 
 export default TitleBar;
+
+

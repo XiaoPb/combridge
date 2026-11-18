@@ -55,7 +55,9 @@
   "config": {
     "preferenceTitle": "采集与 CSV 偏好",
     "channelTitle": "通道配置",
-    "commandsTitle": "UProtocol 命令收发"
+    "commandsTitle": "UProtocol 命令收发",
+    "linkBle": "蓝牙",
+    "linkTcp": "TCP 调试"
   },
   "channel": {
     "connectionType": "连接类型",
@@ -208,7 +210,17 @@
     "noDevice": "请先连接设备",
     "readFailed": "版本读取失败",
     "typeSelect": "版本类型（定位）",
-    "locateHint": "选择类型仅定位/高亮对应行；读取仍使用一次完整 GET_VER，不改变后端行为。"
+    "locateHint": "选择类型仅定位/高亮对应行；读取仍使用一次完整 GET_VER，不改变后端行为。",
+    "types": {
+      "fw": "固件版本",
+      "fwDesc": "设备固件版本",
+      "protocol": "协议版本",
+      "protocolDesc": "UProtocol 协议版本",
+      "chip": "芯片版本",
+      "chipDesc": "芯片型号与版本号",
+      "drv": "驱动库版本",
+      "drvDesc": "驱动库构建信息"
+    }
   },
   "monitor": {
     "statusTitle": "运行状态",

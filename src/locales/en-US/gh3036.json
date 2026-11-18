@@ -261,5 +261,10 @@
       "present": "Any reading"
     },
     "presentHint": "This test only checks that a reading exists, with no numeric limits. Switch back to “Within range” once the unit is calibrated."
+  },
+  "channel": {
+    "serial": "Serial",
+    "ble": "BLE",
+    "tcp": "TCP debug"
   }
 }

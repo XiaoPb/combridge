@@ -55,7 +55,9 @@
   "config": {
     "preferenceTitle": "Capture & CSV Preferences",
     "channelTitle": "Channel Config",
-    "commandsTitle": "UProtocol Command Console"
+    "commandsTitle": "UProtocol Command Console",
+    "linkBle": "BLE",
+    "linkTcp": "TCP debug"
   },
   "channel": {
     "connectionType": "Connection type",
@@ -208,7 +210,17 @@
     "noDevice": "Connect the device first",
     "readFailed": "Failed to read version",
     "typeSelect": "Version type (locate)",
-    "locateHint": "Selecting a type only highlights the matching row; reading still uses one full GET_VER, no backend change."
+    "locateHint": "Selecting a type only highlights the matching row; reading still uses one full GET_VER, no backend change.",
+    "types": {
+      "fw": "Firmware",
+      "fwDesc": "Device firmware version",
+      "protocol": "Protocol",
+      "protocolDesc": "UProtocol protocol version",
+      "chip": "Chip",
+      "chipDesc": "Chip model and version",
+      "drv": "Driver",
+      "drvDesc": "Driver library build info"
+    }
   },
   "monitor": {
     "statusTitle": "Run Status",

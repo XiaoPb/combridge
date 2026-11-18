@@ -41,39 +41,41 @@ const DevicePage: React.FC = () => {
   const { deviceChip, tabByChip, setDeviceChip, setDeviceTab } = usePageTabsStore();
   const { menuVisibility } = useMenuVisibilityStore();
 
-  // URL 是芯片的权威来源：/device?chip=gh3220
+  // 芯片以 **store 为权威**，URL 只做首屏初始化与深链恢复。
+  //
+  // 之前直接用 `searchParams.get('chip') ?? deviceChip` 推导：
+  // 从侧栏进入 `/device`（无 ?chip=）后，芯片切换器改了 URL 但 store 未同步，
+  // 或反之，导致「标题栏按 A 芯片渲染、内容区按 B 芯片渲染 → 点页签没反应」。
   const chipFromUrl = searchParams.get('chip');
-  const profile = useMemo(
-    () => getChipProfile(chipFromUrl ?? deviceChip),
-    [chipFromUrl, deviceChip]
-  );
+  const profile = useMemo(() => getChipProfile(deviceChip), [deviceChip]);
+
+  // 首屏 / 深链：URL 带 chip 时同步进 store（仅一次）
+  const urlSyncedRef = useRef(false);
+  useEffect(() => {
+    if (urlSyncedRef.current) return;
+    urlSyncedRef.current = true;
+    if (chipFromUrl && chipFromUrl !== deviceChip) {
+      setDeviceChip(chipFromUrl);
+    }
+  }, [chipFromUrl, deviceChip, setDeviceChip]);
+
+  // store → URL：保证刷新后仍停留在同一芯片（replace 不污染历史）
+  useEffect(() => {
+    if (chipFromUrl === profile.id) return;
+    setSearchParams({ chip: profile.id }, { replace: true });
+  }, [chipFromUrl, profile.id, setSearchParams]);
 
   const visibility = menuVisibility.home[profile.id as keyof typeof menuVisibility.home]
     ?.tabs as Record<string, boolean> | undefined;
 
   const tabs = useMemo(() => visibleTabs(profile, visibility), [profile, visibility]);
 
+
   const activeTabKey = useMemo(() => {
     const requested = tabByChip[profile.id];
     if (requested && tabs.some((tab) => tab.key === requested)) return requested;
     return tabs[0]?.key ?? 'monitor';
   }, [tabByChip, profile.id, tabs]);
-
-  // URL ↔ store 同步（URL 优先，保证刷新/深链可用）
-  const syncedRef = useRef<string>('');
-  useEffect(() => {
-    const target = chipFromUrl ?? profile.id;
-    const signature = target;
-    if (syncedRef.current === signature && chipFromUrl) return;
-    syncedRef.current = signature;
-
-    if (!chipFromUrl || chipFromUrl !== profile.id) {
-      setSearchParams({ chip: profile.id }, { replace: true });
-    }
-    if (profile.id !== deviceChip) {
-      setDeviceChip(profile.id);
-    }
-  }, [profile.id, chipFromUrl, deviceChip, setDeviceChip, setSearchParams]);
 
   // 当前页签不可见时回落到第一个可见页签
   useEffect(() => {

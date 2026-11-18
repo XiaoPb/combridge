@@ -17,11 +17,15 @@ interface MenuVisibilityConfigModalProps {
   onClose: () => void;
 }
 
-const HOME_MENU_KEYS: HomeMenuKey[] = [
+/**
+ * 统一后 GH3036 / GH3220 合并为「设备」一项（计划 §5.4）。
+ * 页签可见性仍按芯片分别存储在 `home.gh3036.tabs` / `home.gh3220.tabs`，
+ * 因为两芯片的页签开关是独立的；但菜单树只呈现一次「设备」。
+ */
+const HOME_MENU_KEYS: Array<HomeMenuKey | 'device'> = [
   'connection',
   'dashboard',
-  'gh3036',
-  'gh3220',
+  'device',
   'ota',
   'protocol',
   'waveform',
@@ -44,9 +48,11 @@ const SIDEBAR_MENU_KEYS: SidebarMenuKey[] = [
 /** 两芯片统一后的 tab 集合（计划 §5.3/§5.5：key 与顺序完全相同） */
 const DEVICE_TAB_KEYS = ['config', 'monitor', 'version', 'factory', 'threshold', 'debug'];
 
-const HOME_TAB_KEYS: Record<HomeMenuKey, string[]> = {
+const HOME_TAB_KEYS: Record<HomeMenuKey | 'device', string[]> = {
   connection: ['serial', 'ble'],
   dashboard: ['dashboard', 'console', 'settings', 'jsonEditor'],
+  // 「设备」组的页签在 gh3036 与 gh3220 两份配置里各存一份，这里展示其中一份
+  device: DEVICE_TAB_KEYS,
   gh3036: DEVICE_TAB_KEYS,
   gh3220: DEVICE_TAB_KEYS,
   ota: ['upgrade', 'history'],
@@ -75,6 +81,17 @@ const MenuVisibilityConfigModal: React.FC<MenuVisibilityConfigModalProps> = ({
     }
   }, [menuVisibility, open]);
 
+  /** 「设备」组实际存储在两份配置里（gh3036 / gh3220），需要同时读写 */
+  const chipKeysOf = (moduleKey: HomeMenuKey | 'device'): HomeMenuKey[] =>
+    moduleKey === 'device' ? ['gh3036', 'gh3220'] : [moduleKey];
+
+  /** 读取「设备」组的可见性：任一份配置可见即视为可见 */
+  const groupVisible = (moduleKey: HomeMenuKey | 'device'): boolean =>
+    chipKeysOf(moduleKey).some((key) => draft.home[key]?.visible);
+
+  const groupTabVisible = (moduleKey: HomeMenuKey | 'device', tabKey: string): boolean =>
+    chipKeysOf(moduleKey).some((key) => draft.home[key]?.tabs?.[tabKey]);
+
   const homeTreeData: TreeProps['treeData'] = useMemo(
     () =>
       HOME_MENU_KEYS.map((moduleKey) => ({
@@ -91,16 +108,17 @@ const MenuVisibilityConfigModal: React.FC<MenuVisibilityConfigModalProps> = ({
   const checkedHomeKeys = useMemo(() => {
     const keys: string[] = [];
     HOME_MENU_KEYS.forEach((moduleKey) => {
-      if (draft.home[moduleKey].visible) {
+      if (groupVisible(moduleKey)) {
         keys.push(`home.${moduleKey}`);
       }
       HOME_TAB_KEYS[moduleKey].forEach((tabKey) => {
-        if (draft.home[moduleKey].tabs[tabKey]) {
+        if (groupTabVisible(moduleKey, tabKey)) {
           keys.push(`home.${moduleKey}.${tabKey}`);
         }
       });
     });
     return keys;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft]);
 
   const sidebarOptions = SIDEBAR_MENU_KEYS.map((key) => ({
@@ -117,11 +135,14 @@ const MenuVisibilityConfigModal: React.FC<MenuVisibilityConfigModalProps> = ({
     setDraft((current) => {
       const next = cloneMenuVisibility(current);
       HOME_MENU_KEYS.forEach((moduleKey) => {
-        next.home[moduleKey].visible = checkedKeys.has(`home.${moduleKey}`);
-        HOME_TAB_KEYS[moduleKey].forEach((tabKey) => {
-          next.home[moduleKey].tabs[tabKey] = checkedKeys.has(
-            `home.${moduleKey}.${tabKey}`
-          );
+        // 「设备」组同时写 gh3036 与 gh3220 两份配置，保证两芯片行为一致
+        chipKeysOf(moduleKey).forEach((chipKey) => {
+          next.home[chipKey].visible = checkedKeys.has(`home.${moduleKey}`);
+          HOME_TAB_KEYS[moduleKey].forEach((tabKey) => {
+            next.home[chipKey].tabs[tabKey] = checkedKeys.has(
+              `home.${moduleKey}.${tabKey}`
+            );
+          });
         });
       });
       return next;

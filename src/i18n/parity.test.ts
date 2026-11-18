@@ -85,4 +85,32 @@ describe('i18n parity', () => {
     const missing = required.filter((key) => !flat.includes(key));
     expect(missing).toEqual([]);
   });
+
+  /**
+   * 菜单可见性树按 `home:modules.<module>.tabs.<tabKey>` 取标签。
+   * 曾因 gh3036/gh3220 缺 debug/factory/threshold 三个 key，
+   * 界面上直接显示 `modules.gh3036.tabs.debug` 字面量。
+   */
+  it('home: 每个模块的 tabs.* 覆盖设备页全部页签', () => {
+    const deviceTabs = ['config', 'monitor', 'version', 'factory', 'threshold', 'debug'];
+    for (const lang of [ZH, EN]) {
+      const home = JSON.parse(readFileSync(resolve(LOCALES_DIR, lang, 'home.json'), 'utf8'));
+      for (const moduleKey of ['gh3036', 'gh3220', 'device']) {
+        const tabs = home.modules?.[moduleKey]?.tabs ?? {};
+        const missing = deviceTabs.filter((tab) => !(tab in tabs));
+        expect(missing, `${lang} home:modules.${moduleKey}.tabs 缺 ${missing.join(', ')}`).toEqual(
+          []
+        );
+      }
+    }
+  });
+
+  it('home: 每个模块都有 name（菜单树标题来源）', () => {
+    for (const lang of [ZH, EN]) {
+      const home = JSON.parse(readFileSync(resolve(LOCALES_DIR, lang, 'home.json'), 'utf8'));
+      for (const moduleKey of ['connection', 'dashboard', 'device', 'ota', 'protocol', 'waveform', 'system']) {
+        expect(home.modules?.[moduleKey]?.name, `${lang}: 缺 modules.${moduleKey}.name`).toBeTruthy();
+      }
+    }
+  });
 });

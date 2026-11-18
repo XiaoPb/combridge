@@ -3,9 +3,11 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { gh3220Api } from '../api/gh3220';
 import {
   onGh3220Data,
+  onGh3220Error,
   onGh3220Event,
   onGh3220Stats,
   onGh3220Status,
+  onGh3220StreamStalled,
 } from '../api/events';
 import type {
   Gh3220CaptureConfig,
@@ -127,6 +129,10 @@ interface Gh3220Store {
   unsubscribeEvents: () => void;
   setError: (message: string | null) => void;
 
+  /** 帧流看门狗：超过 5s 无数据（计划 W3，对齐 GH3036 的 streamStalled） */
+  streamStalled: boolean;
+  setStreamStalled: (stalled: boolean) => void;
+
   setSelectedFunctionId: (id: number | null) => void;
   setDataMode: (mode: Gh3220DataMode) => void;
   setSampleRate: (rate: number) => void;
@@ -195,6 +201,7 @@ export const useGh3220Store = create<Gh3220Store>((set) => ({
   preferences: null,
   loading: false,
   error: null,
+  streamStalled: false,
 
   frames: new Map(),
   selectedFunctionId: null,
@@ -322,6 +329,7 @@ export const useGh3220Store = create<Gh3220Store>((set) => ({
   clearRecords: () => set({ records: [] }),
   clearEvents: () => set({ events: [] }),
   setError: (error) => set({ error }),
+  setStreamStalled: (stalled) => set({ streamStalled: stalled }),
 
   setSelectedFunctionId: (id) => set({ selectedFunctionId: id }),
   setDataMode: (mode) => set({ dataMode: mode }),
@@ -364,6 +372,18 @@ export const useGh3220Store = create<Gh3220Store>((set) => ({
       }),
       onGh3220Stats((payload) => {
         set({ stats: payload });
+      }),
+      // CSV 写入失败等必须让用户看见的错误（计划 W4）
+      onGh3220Error((payload) => {
+        set((state) => ({
+          error: state.error
+            ? `${state.error}\n${payload.message}`
+            : `[${payload.code}] ${payload.message}`,
+        }));
+      }),
+      // 帧流看门狗（计划 W3）
+      onGh3220StreamStalled((payload) => {
+        set({ streamStalled: payload.stalled });
       }),
     ];
 

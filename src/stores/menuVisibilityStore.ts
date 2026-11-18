@@ -30,14 +30,19 @@ export const DEFAULT_MENU_VISIBILITY: MenuVisibilityPreferences = {
         version: true,
         factory: true,
         threshold: true,
+        debug: true,
       },
     },
     gh3220: {
       visible: true,
       tabs: {
+        // 统一后两芯片 tab 集合完全相同（计划 §5.3/§5.5）：
+        // factory/threshold 在 GH3220 侧为预留占位，debug 保留
         config: true,
         monitor: true,
         version: true,
+        factory: true,
+        threshold: true,
         debug: true,
       },
     },
@@ -90,8 +95,8 @@ export const DEFAULT_MENU_VISIBILITY: MenuVisibilityPreferences = {
 const LEGACY_GH3220_TAB_KEYS = ['capture', 'control', 'events'];
 
 /**
- * 旧配置没有 debug 键：把 capture/control/events 的可见性收敛到 debug，
- * 同时丢弃旧 key，避免残留配置导致调试页消失或菜单里出现无效项。
+ * 旧配置迁移：补齐新增的 factory / threshold / debug 键。
+ * 已有键（含用户显式设为 false 的）一律保留，不覆盖用户选择。
  */
 const mergeGh3220Tabs = (savedTabs?: Record<string, boolean>): Record<string, boolean> => {
   const defaults = DEFAULT_MENU_VISIBILITY.home.gh3220.tabs;
@@ -102,8 +107,17 @@ const mergeGh3220Tabs = (savedTabs?: Record<string, boolean>): Record<string, bo
     config: savedTabs.config ?? defaults.config,
     monitor: savedTabs.monitor ?? defaults.monitor,
     version: savedTabs.version ?? defaults.version,
+    factory: savedTabs.factory ?? defaults.factory,
+    threshold: savedTabs.threshold ?? defaults.threshold,
     debug: savedTabs.debug ?? (hasLegacy ? legacyVisible : defaults.debug),
   };
+};
+
+/** GH3036 旧配置补齐 debug 键（其余键原样保留） */
+const mergeGh3036Tabs = (savedTabs?: Record<string, boolean>): Record<string, boolean> => {
+  const defaults = DEFAULT_MENU_VISIBILITY.home.gh3036.tabs;
+  if (!savedTabs) return { ...defaults };
+  return { ...defaults, ...savedTabs };
 };
 
 interface MenuVisibilityState {
@@ -131,10 +145,12 @@ const mergeMenuVisibility = (
         tabs:
           groupKey === 'gh3220'
             ? mergeGh3220Tabs(savedGroup?.tabs)
-            : {
-                ...defaultGroup.tabs,
-                ...(savedGroup?.tabs ?? {}),
-              },
+            : groupKey === 'gh3036'
+              ? mergeGh3036Tabs(savedGroup?.tabs)
+              : {
+                  ...defaultGroup.tabs,
+                  ...(savedGroup?.tabs ?? {}),
+                },
       };
       return acc;
     },

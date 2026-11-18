@@ -5,7 +5,7 @@
  * （GH3036 已在 store 里算好，GH3220 要从 `record.algo` 里按索引取）。
  */
 
-import type { MetricDef, MetricSource } from '../types';
+import type { MetricDef, MetricSource } from './types';
 
 /** GH3220 单条记录里与指标相关的部分（避免依赖完整 Gh3220Record 类型） */
 export interface AlgoCarrier {

@@ -1,0 +1,286 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert } from 'antd';
+import { ClearOutlined, SettingOutlined, ClockCircleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { listen } from '@tauri-apps/api/event';
+import { useGh3036Store } from '../../../stores/gh3036Store';
+import MultiLineChart from '../../../pages/Waveform/MultiLineChart';
+import HrRefDeviceDialog from '../../../pages/Gh3036/components/HrRefDeviceDialog';
+import { gh3036Api } from '../../../api/gh3036';
+import { buildIpdPaChartData } from '../../../pages/Gh3036/monitorChartData';
+
+const DEFAULT_SAMPLE_RATE_CONFIG: Record<number, number> = {
+  0: 5,
+  1: 25,
+  2: 25,
+  3: 25,
+  4: 25,
+};
+
+/**
+ * GH3036 波形区（从 `pages/Gh3036/MonitorTab.tsx:199-343` 原样抽出，外观不变）。
+ *
+ * 包含：流停滞 Alert、波形卡片（时长/采样率/ipd-rawdata/功能/清除）、
+ * ACC 分组、以及心率金标设备选择弹窗。
+ * 指标卡已上移到统一监控页，由 `profile.metrics` 驱动。
+ */
+const Gh3036WaveformArea: React.FC = () => {
+  const { t } = useTranslation('gh3036');
+  const {
+    framesData,
+    vitalSigns,
+    selectedFunctionId,
+    setSelectedFunctionId,
+    ipdRawDataType,
+    setIpdRawDataType,
+    sampleRateConfig,
+    setSampleRateConfig,
+    displayDurationSeconds,
+    setDisplayDurationSeconds,
+    setMaxFramesCount,
+    chartLegendSelected,
+    setChartLegendSelected,
+    streamStalled,
+    rpcConfig,
+  } = useGh3036Store();
+
+  const [hrRefDialogOpen, setHrRefDialogOpen] = useState(false);
+  const [hrRefMonitoring, setHrRefMonitoring] = useState(false);
+  const [hrRefCollectedCount] = useState(0);
+  const [hrRefCurrentValue] = useState<number | null>(null);
+  const [, setSpo2RefValue] = useState<number>(95);
+
+  useEffect(() => {
+    const unlisten = listen<{ value: number }>('spo2-ref-updated', (event) => {
+      setSpo2RefValue(event.payload.value);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  const handleHrRefDeviceSelect = async (deviceAddress: string) => {
+    setHrRefMonitoring(true);
+    try {
+      await gh3036Api.startHrRefMonitor(deviceAddress);
+    } catch (err) {
+      setHrRefMonitoring(false);
+      throw err;
+    }
+  };
+
+  const sampleRate = useMemo(() => {
+    if (selectedFunctionId === null) return 25;
+    return sampleRateConfig[selectedFunctionId] ?? DEFAULT_SAMPLE_RATE_CONFIG[selectedFunctionId] ?? 25;
+  }, [selectedFunctionId, sampleRateConfig]);
+
+  const handleSampleRateChange = (value: number | null) => {
+    if (selectedFunctionId === null || value === null) return;
+    setSampleRateConfig({ ...sampleRateConfig, [selectedFunctionId]: value });
+  };
+
+  const handleDisplayDurationChange = (value: number | null) => {
+    const seconds = value ?? 10;
+    setDisplayDurationSeconds(seconds);
+    setMaxFramesCount(Math.ceil((seconds * sampleRate) / 10));
+  };
+
+  const functionOptions = useMemo(
+    () =>
+      Array.from(framesData.entries()).map(([id, frames]) => ({
+        value: id,
+        label: `${frames.function_name} (ID: ${id})`,
+      })),
+    [framesData]
+  );
+
+  const currentFrames = useMemo(
+    () => (selectedFunctionId === null ? null : framesData.get(selectedFunctionId) ?? null),
+    [framesData, selectedFunctionId]
+  );
+
+  const ipdPaChartData = useMemo(
+    () => buildIpdPaChartData(currentFrames, ipdRawDataType),
+    [currentFrames, ipdRawDataType]
+  );
+
+  const gsensorChartData = useMemo(() => {
+    const columns = ['ACC_X', 'ACC_Y', 'ACC_Z'];
+    const rows: number[][] = [];
+    if (!currentFrames) return { columns, rows };
+    const len = Math.min(
+      currentFrames.acc_x.length,
+      currentFrames.acc_y.length,
+      currentFrames.acc_z.length
+    );
+    for (let i = 0; i < len; i++) {
+      rows.push([currentFrames.acc_x[i], currentFrames.acc_y[i], currentFrames.acc_z[i]]);
+    }
+    return { columns, rows };
+  }, [currentFrames]);
+
+  const chartGroups = useMemo(() => {
+    const groups = [];
+    if (ipdPaChartData.columns.length > 0 && ipdPaChartData.rows.length > 0) {
+      groups.push({
+        id: 'gh3036-ipd',
+        name: ipdRawDataType === 'ipd' ? t('monitor.ipdPaChart') : t('monitor.rawdataChart'),
+        columns: ipdPaChartData.columns,
+        height: 250,
+      });
+    }
+    if (gsensorChartData.columns.length > 0 && gsensorChartData.rows.length > 0) {
+      groups.push({
+        id: 'gh3036-acc',
+        name: t('monitor.gsensorChart'),
+        columns: gsensorChartData.columns,
+        height: 200,
+      });
+    }
+    return groups;
+  }, [ipdRawDataType, gsensorChartData, t, ipdPaChartData]);
+
+  const allChartData = useMemo(() => {
+    const columns: string[] = [];
+    const rows: number[][] = [];
+    const sources = [ipdPaChartData, gsensorChartData].filter(
+      (source) => source.columns.length > 0 && source.rows.length > 0
+    );
+    for (const source of sources) columns.push(...source.columns);
+    if (sources.length === 0) return { columns, rows };
+
+    // 各数据源按最短长度对齐，缺失部分不补 0（避免画出虚假平线）
+    const alignedRows = Math.min(...sources.map((source) => source.rows.length));
+    for (let i = 0; i < alignedRows; i++) {
+      const row: number[] = [];
+      for (const source of sources) row.push(...source.rows[i]);
+      rows.push(row);
+    }
+    return { columns, rows };
+  }, [ipdPaChartData, gsensorChartData]);
+
+  // 未连接时 disabled 提示沿用原行为
+  void vitalSigns;
+
+  return (
+    <>
+      {streamStalled && rpcConfig.isRunning && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t('monitor.streamStalledTitle')}
+          description={t('monitor.streamStalledDesc')}
+        />
+      )}
+
+      <Card
+        size="small"
+        title={
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{t('monitor.dataMonitor')}</span>
+            <Space>
+              <Tooltip title={t('monitor.displayDurationTooltip')}>
+                <Space size={4}>
+                  <ClockCircleOutlined />
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={60}
+                    value={displayDurationSeconds}
+                    onChange={handleDisplayDurationChange}
+                    style={{ width: 60 }}
+                    addonAfter="s"
+                    aria-label={t('monitor.displayDurationTooltip')}
+                    disabled={selectedFunctionId === null}
+                  />
+                </Space>
+              </Tooltip>
+              <Tooltip title={t('monitor.sampleRateTooltip')}>
+                <Space size={4}>
+                  <SettingOutlined />
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={1000}
+                    value={sampleRate}
+                    onChange={handleSampleRateChange}
+                    style={{ width: 70 }}
+                    addonAfter="Hz"
+                    aria-label={t('monitor.sampleRateTooltip')}
+                    disabled={selectedFunctionId === null}
+                  />
+                </Space>
+              </Tooltip>
+              <Select
+                size="small"
+                style={{ width: 100 }}
+                value={ipdRawDataType}
+                onChange={setIpdRawDataType}
+                options={[
+                  { value: 'ipd', label: t('monitor.ipd') },
+                  { value: 'rawdata', label: t('monitor.rawdata') },
+                ]}
+              />
+              <Select
+                size="small"
+                style={{ width: 150 }}
+                value={selectedFunctionId}
+                onChange={setSelectedFunctionId}
+                options={functionOptions}
+                placeholder={t('monitor.selectFunction')}
+              />
+              <Button
+                size="small"
+                icon={<ClearOutlined />}
+                onClick={() => useGh3036Store.getState().clearWaveformData()}
+              >
+                {t('monitor.clearData')}
+              </Button>
+            </Space>
+          </div>
+        }
+        style={{ flex: '0 0 auto' }}
+        styles={{ body: { padding: 8, height: 510 } }}
+      >
+        {allChartData.columns.length > 0 && allChartData.rows.length > 0 ? (
+          <MultiLineChart
+            columns={allChartData.columns}
+            rows={allChartData.rows}
+            chartGroups={chartGroups}
+            sampleRate={sampleRate}
+            legendScope="gh3036"
+            legendSelected={chartLegendSelected}
+            onLegendSelectedChange={setChartLegendSelected}
+          />
+        ) : (
+          <Empty description={t('monitor.noData')} style={{ marginTop: 200 }} />
+        )}
+      </Card>
+
+      <HrRefDeviceDialog
+        open={hrRefDialogOpen}
+        onSelect={handleHrRefDeviceSelect}
+        onCancel={() => {
+          setHrRefDialogOpen(false);
+          if (hrRefMonitoring) {
+            gh3036Api.stopHrRefMonitor().catch(console.error);
+            setHrRefMonitoring(false);
+          }
+        }}
+        isMonitoring={hrRefMonitoring}
+        currentHrValue={hrRefCurrentValue}
+        collectedCount={hrRefCollectedCount}
+      />
+
+      {/* 金标配置入口（指标卡上的齿轮由 MetricCard 提供，这里保留弹窗触发器） */}
+      <button
+        type="button"
+        hidden
+        onClick={() => setHrRefDialogOpen(true)}
+        aria-hidden="true"
+      />
+    </>
+  );
+};
+
+export default Gh3036WaveformArea;

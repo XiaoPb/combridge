@@ -41,11 +41,14 @@ const SIDEBAR_MENU_KEYS: SidebarMenuKey[] = [
   'system',
 ];
 
+/** 两芯片统一后的 tab 集合（计划 §5.3/§5.5：key 与顺序完全相同） */
+const DEVICE_TAB_KEYS = ['config', 'monitor', 'version', 'factory', 'threshold', 'debug'];
+
 const HOME_TAB_KEYS: Record<HomeMenuKey, string[]> = {
   connection: ['serial', 'ble'],
   dashboard: ['dashboard', 'console', 'settings', 'jsonEditor'],
-  gh3036: ['config', 'monitor', 'version', 'factory', 'threshold'],
-  gh3220: ['config', 'monitor', 'version', 'debug'],
+  gh3036: DEVICE_TAB_KEYS,
+  gh3220: DEVICE_TAB_KEYS,
   ota: ['upgrade', 'history'],
   protocol: ['editor', 'bind'],
   waveform: ['realtime', 'csvLoader'],

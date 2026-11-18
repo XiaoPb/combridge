@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MetricDef } from '../types';
+import type { MetricDef } from './types';
 import {
   buildAlgoRows,
   computeMetricReading,
@@ -65,7 +65,10 @@ describe('resolveMetricSource', () => {
   });
 
   it('algo：scale 生效（ECG 0.01 mV）', () => {
-    const ctx = { carriers: [{ functionId: 7, algo: [[0, 1234]] }], store: noopStore };
+    const ctx = {
+      carriers: [{ functionId: 7, algo: [[0, 1234]] as const }] as AlgoCarrier[],
+      store: noopStore,
+    };
     expect(
       resolveMetricSource({ kind: 'algo', functionId: 7, index: 0, scale: 0.01 }, ctx)
     ).toBeCloseTo(12.34);
@@ -138,12 +141,16 @@ describe('computeMetricReading（GH3220 真实语义）', () => {
       'normal'
     );
     expect(
-      computeMetricReading(metric, { carriers: [{ functionId: 1, algo: [[0, 40]] }], store: noopStore })
-        .tone
+      computeMetricReading(metric, {
+        carriers: [{ functionId: 1, algo: [[0, 40]] as const }],
+        store: noopStore,
+      }).tone
     ).toBe('warning');
     expect(
-      computeMetricReading(metric, { carriers: [{ functionId: 1, algo: [[0, 20]] }], store: noopStore })
-        .tone
+      computeMetricReading(metric, {
+        carriers: [{ functionId: 1, algo: [[0, 20]] as const }],
+        store: noopStore,
+      }).tone
     ).toBe('error');
   });
 

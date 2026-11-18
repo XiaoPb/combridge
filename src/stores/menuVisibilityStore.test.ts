@@ -46,8 +46,16 @@ describe('menuVisibilityStore · GH3220 旧页签兼容', () => {
       control: false,
       events: false,
     });
-    expect(Object.keys(tabs).sort()).toEqual(['config', 'debug', 'monitor', 'version']);
+    expect(Object.keys(tabs).sort()).toEqual([
+      'config',
+      'debug',
+      'factory',
+      'monitor',
+      'threshold',
+      'version',
+    ]);
     expect(tabs.debug).toBe(true);
+    expect(Object.keys(tabs)).not.toContain('capture');
   });
 
   it('旧 key 全为 false 时，debug 保持隐藏', async () => {
@@ -73,7 +81,15 @@ describe('menuVisibilityStore · GH3220 旧页签兼容', () => {
       events: true,
     });
     expect(tabs.debug).toBe(false);
-    expect(Object.keys(tabs).sort()).toEqual(['config', 'debug', 'monitor', 'version']);
+    // 统一后两芯片 tab 集合相同（含 factory / threshold，计划 §5.5）
+    expect(Object.keys(tabs).sort()).toEqual([
+      'config',
+      'debug',
+      'factory',
+      'monitor',
+      'threshold',
+      'version',
+    ]);
   });
 
   it('无旧 key 且缺 debug 时回落到默认值（可见）', async () => {

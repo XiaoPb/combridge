@@ -1195,14 +1195,27 @@ button.lang-btn {
   justify-content: center;
 }
 
-/* 尊重系统「减少动态效果」偏好：全站动画/过渡降到可忽略 */
+/* 尊重系统「减少动态效果」偏好。
+ *
+ * ⚠️ 不能对 * 统一压缩 animation/transition 时长：
+ * AntD 6 的弹层（Select 下拉、Tooltip、Dropdown…）依赖 rc-trigger 的
+ * 入场动画结束回调来设置最终定位；把时长改成 0.01ms 会让定位停留在
+ * 测量位（-12800, -8000），表现为「点开下拉只是文字变浅，菜单看不见」。
+ * Windows 若开启「减少动画」，系统会报告 prefers-reduced-motion: reduce，
+ * 该问题就会在所有 Select 上出现。
+ *
+ * 因此只对「纯装饰性、且不参与弹层定位」的动画做豁免，弹层动画保持默认。
+ */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  .splash-screen,
+  .splash-icon,
+  .spinner-ring,
+  .tab-close-btn {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  }
+
+  html {
     scroll-behavior: auto !important;
   }
 }

@@ -23,13 +23,16 @@ use super::csv_writer::CsvWriter;
 use super::link::Gh3220Link;
 use super::session::Session;
 use super::types::{
-    status_text, Gh3220CaptureConfig, Gh3220CaptureStatus, Gh3220CsvConfig, Gh3220DataEvent,
-    Gh3220DebugStatus, Gh3220DeviceInfo, Gh3220Error, Gh3220EventPayload, Gh3220LinkConfig,
-    Gh3220LinkKind, Gh3220Record, Gh3220State, Gh3220Stats, Gh3220Status, Gh3220StatusEvent,
-    DATA_BATCH_INTERVAL_MS, DATA_BATCH_MAX_RECORDS, MAX_CSV_IDLE_CLOSE_SECS, NOTIFY_UUID,
+    function_name, status_text, Gh3220CaptureConfig, Gh3220CaptureStatus, Gh3220CsvConfig,
+    Gh3220DataEvent, Gh3220DebugStatus, Gh3220DeviceInfo, Gh3220Error, Gh3220ErrorEvent,
+    Gh3220EventPayload, Gh3220LinkConfig, Gh3220LinkKind, Gh3220Record, Gh3220State, Gh3220Stats,
+    Gh3220Status, Gh3220StatusEvent, DATA_BATCH_INTERVAL_MS, DATA_BATCH_MAX_RECORDS,
+    MAX_CSV_IDLE_CLOSE_SECS, NOTIFY_UUID,
 };
 
 const STATS_PUBLISH_INTERVAL: Duration = Duration::from_secs(1);
+/// 帧流看门狗阈值：与 GH3036 的 5s 保持一致（计划 §5.2）
+const STREAM_STALL_TIMEOUT: Duration = Duration::from_secs(5);
 const REG_LIST_BATCH: usize = 50;
 
 struct Runtime {
@@ -155,14 +158,32 @@ impl Gh3220Manager {
         );
     }
 
+    /// 更新 CSV 配置。
+    ///
+    /// 若输出目录发生变化，会关闭已有 writer（下次写入按新目录重建），
+    /// 与 GH3036 的 `manager.rs:362-385` 行为对齐 —— 否则采集进行中改目录不生效。
     pub fn set_csv_config(&self, config: Gh3220CsvConfig) {
         let idle = normalize_idle_close(config.idle_close_secs);
+        let output_dir = normalize_output_dir(&config.output_dir);
         let mut current = self.lock(&self.csv_config);
+        let dir_changed = current.output_dir != output_dir;
+        let was_enabled = current.enabled;
         *current = Gh3220CsvConfig {
             enabled: config.enabled,
-            output_dir: normalize_output_dir(&config.output_dir),
+            output_dir,
             idle_close_secs: idle,
+            info_row: config.info_row,
         };
+        drop(current);
+
+        if dir_changed || (was_enabled && !config.enabled) {
+            let mut capture = self.lock(&self.capture);
+            for writer in capture.writers.values_mut() {
+                writer.close();
+            }
+            capture.writers.clear();
+            // 已写出的历史文件保留在 capture.files 里供界面回显，不清空
+        }
     }
 
     pub fn csv_config(&self) -> Gh3220CsvConfig {
@@ -693,6 +714,9 @@ impl Gh3220Manager {
         let mut batch: Vec<Gh3220Record> = Vec::new();
         let mut ticker = tokio::time::interval(Duration::from_millis(DATA_BATCH_INTERVAL_MS));
         let mut last_stats = Instant::now();
+        // 帧流看门狗（对齐 GH3036 的 5s 阈值）：计划 §5.2 / W3
+        let mut last_data_at = Instant::now();
+        let mut stalled = false;
 
         loop {
             tokio::select! {
@@ -709,6 +733,7 @@ impl Gh3220Manager {
                         }
                         match frame.cmd {
                             command::NEW_STRUCT_RAWDATA => {
+                                last_data_at = Instant::now();
                                 data_decoder.chnl_override = self.lock(&self.capture).channels_override;
                                 match data_decoder.feed(&frame.payload) {
                                     Ok(records) => {
@@ -757,6 +782,18 @@ impl Gh3220Manager {
                     if !batch.is_empty() {
                         self.flush_batch(&mut batch);
                     }
+
+                    // 采集期间超过阈值没有 0x0B 数据 → 置 stalled；恢复时清掉。
+                    // 只在状态翻转时发布，避免周期性刷事件。
+                    let capturing = self.lock(&self.capture).active;
+                    let now_stalled = capturing && last_data_at.elapsed() >= STREAM_STALL_TIMEOUT;
+                    if now_stalled != stalled {
+                        stalled = now_stalled;
+                        let payload = serde_json::json!({ "stalled": stalled });
+                        self.event_bus
+                            .publish_typed(topics::GH3220_STREAM_STALLED, &payload);
+                    }
+
                     if last_stats.elapsed() >= STATS_PUBLISH_INTERVAL {
                         last_stats = Instant::now();
                         if self.lock(&self.runtime).state != Gh3220State::Disconnected {
@@ -846,38 +883,108 @@ impl Gh3220Manager {
     }
 
     fn write_csv(&self, rec: &Gh3220Record) {
-        let mut capture = self.lock(&self.capture);
-        if !capture.active {
-            return;
-        }
-        capture.records += 1;
-        if !capture.csv_enabled {
-            return;
-        }
+        // 先做一次「是否需要新建 writer」的判断，避免在锁内做 IO 出错后无法上报
+        let need_new = {
+            let capture = self.lock(&self.capture);
+            !capture.writers.contains_key(&rec.function_id)
+        };
 
-        if !capture.writers.contains_key(&rec.function_id) {
-            let config = self.csv_config();
-            let dir = PathBuf::from(&config.output_dir);
-            let writer = CsvWriter::new(&dir, rec.function_id, config.idle_close_secs);
-            capture
-                .files
-                .push(writer.path().to_string_lossy().to_string());
-            capture.writers.insert(rec.function_id, writer);
-        }
+        let mut csv_error: Option<String> = None;
 
-        if let Some(writer) = capture.writers.get_mut(&rec.function_id) {
-            if let Err(e) = writer.write(rec) {
-                warn!("[GH3220] CSV 写入失败: {}", e);
+        {
+            let mut capture = self.lock(&self.capture);
+            if !capture.active {
+                return;
+            }
+            capture.records += 1;
+            if !capture.csv_enabled {
+                return;
+            }
+
+            if need_new && !capture.writers.contains_key(&rec.function_id) {
+                let config = self.csv_config();
+                let dir = PathBuf::from(&config.output_dir);
+                let mut writer = CsvWriter::new(&dir, rec.function_id, config.idle_close_secs);
+                if let Some(info) = self.csv_info_row(rec.function_id, &config) {
+                    writer.set_info_row(info);
+                }
+                // 先生成路径、首次写入成功后再登记到 files，
+                // 避免界面显示一个「从未真正创建」的文件。
+                let path = writer.path().to_string_lossy().to_string();
+                match writer.write(rec) {
+                    Ok(()) => {
+                        if !capture.files.contains(&path) {
+                            capture.files.push(path);
+                        }
+                        capture.writers.insert(rec.function_id, writer);
+                    }
+                    Err(e) => {
+                        csv_error = Some(format!("{path}: {e}"));
+                    }
+                }
+                if let Some(message) = csv_error.clone() {
+                    drop(capture);
+                    self.publish_csv_error(&message);
+                    return;
+                }
+                return;
+            }
+
+            // 已有 writer：追加一行；若因空闲关句柄失败，重新打开并上报
+            if let Some(writer) = capture.writers.get_mut(&rec.function_id) {
+                if let Err(e) = writer.write(rec) {
+                    csv_error = Some(format!("{}: {e}", writer.path().to_string_lossy()));
+                }
             }
         }
+
+        if let Some(message) = csv_error {
+            self.publish_csv_error(&message);
+        }
+    }
+
+    /// 构造 CSV 首行 JSON 信息行（与 GH3036 `csv_writer.rs:187-192` 同构）
+    fn csv_info_row(&self, function_id: u8, config: &Gh3220CsvConfig) -> Option<String> {
+        if !config.info_row {
+            return None;
+        }
+        let runtime = self.lock(&self.runtime);
+        let info = serde_json::json!({
+            "app": "ComBridge",
+            "version": env!("CARGO_PKG_VERSION"),
+            "chip": "GH3220",
+            "function": function_name(function_id),
+            "functionId": function_id,
+            "deviceName": runtime.name,
+            "deviceAddress": runtime.address,
+            "link": runtime.kind.map(|k| format!("{k:?}")),
+            "tsMs": now_ms(),
+        });
+        serde_json::to_string(&info).ok()
+    }
+
+    /// CSV 失败必须以事件形式让用户看见，而不是只写日志
+    fn publish_csv_error(&self, message: &str) {
+        warn!("[GH3220] CSV 失败: {}", message);
+        let event = Gh3220ErrorEvent {
+            code: "GH3220_CSV_IO".to_string(),
+            message: message.to_string(),
+            ts_ms: now_ms(),
+        };
+        self.event_bus.publish_typed(topics::GH3220_ERROR, &event);
     }
 
     fn flush_csv(&self) {
         let mut capture = self.lock(&self.capture);
+        let mut failed: Vec<String> = Vec::new();
         for writer in capture.writers.values_mut() {
             if let Err(e) = writer.flush() {
-                warn!("[GH3220] CSV flush 失败: {}", e);
+                failed.push(format!("{}: {e}", writer.path().to_string_lossy()));
             }
+        }
+        drop(capture);
+        if !failed.is_empty() {
+            self.publish_csv_error(&failed.join("; "));
         }
     }
 
@@ -926,15 +1033,32 @@ fn normalize_idle_close(secs: u64) -> u64 {
     }
 }
 
+/// 归一化输出目录。
+///
+/// - 空白串 → 回落到 `<exe 目录>/data`（与 GH3036 默认值一致）。
+///   否则空串会被 `PathBuf::from("")` 变成相对路径，把 CSV 写到进程 CWD
+///   （dev 下是 `src-tauri/`，打包后可能不可写）。
+/// - 相对路径 → 展开到 `<exe 目录>/<dir>`。
 fn normalize_output_dir(dir: &str) -> String {
-    if Path::new(dir).is_absolute() {
-        dir.to_string()
-    } else {
+    let trimmed = dir.trim();
+    let exe_dir = || {
         std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-            .map(|d| d.join(dir).to_string_lossy().to_string())
-            .unwrap_or_else(|| dir.to_string())
+    };
+
+    if trimmed.is_empty() {
+        return exe_dir()
+            .map(|d| d.join("data").to_string_lossy().to_string())
+            .unwrap_or_else(|| String::from("data"));
+    }
+
+    if Path::new(trimmed).is_absolute() {
+        trimmed.to_string()
+    } else {
+        exe_dir()
+            .map(|d| d.join(trimmed).to_string_lossy().to_string())
+            .unwrap_or_else(|| trimmed.to_string())
     }
 }
 

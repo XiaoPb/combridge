@@ -109,6 +109,24 @@ export const gh3220Api = {
     return invoke<void>('gh3220_update_preferences', { prefs });
   },
 
+  /**
+   * 单独保存 CSV 偏好（对齐 `update_gh3036_csv_preferences`）。
+   *
+   * 计划 W4：整包 `updatePreferences` 会带上其它字段，容易把未修改项覆盖成默认；
+   * 这个入口只改 CSV 三项，并立即同步到后端 manager（含目录变更重建 writer）。
+   */
+  updateCsvPreferences(params: {
+    enabled: boolean;
+    outputDir: string;
+    idleCloseSecs?: number;
+  }): Promise<void> {
+    return invoke<void>('update_gh3220_csv_preferences', {
+      enabled: params.enabled,
+      outputDir: params.outputDir,
+      idleCloseSecs: params.idleCloseSecs,
+    });
+  },
+
   /** §6.6 方案 B：后端目录（旧版本二进制没有这两个命令，调用方需容错回退） */
   getVersionTypes(): Promise<Gh3220NamedValueDto[]> {
     return invoke<Gh3220NamedValueDto[]>('gh3220_get_version_types');

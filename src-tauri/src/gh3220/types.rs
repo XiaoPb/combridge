@@ -11,6 +11,32 @@ pub const WRITE_UUID: &str = "00000004-0000-1000-8000-00805f9b34fb";
 /// 设备 -> 主机（通知）
 pub const NOTIFY_UUID: &str = "00000003-0000-1000-8000-00805f9b34fb";
 
+/// `function_id` → 功能名（CSV 子目录与文件名使用）。
+///
+/// 命名风格与 GH3036 的 `GhFuncFixIdx::name()` 一致：全大写、无空格。
+/// ⚠️ 本表是前端 `src/devices/catalog/gh3220.functionNames.ts` 的**权威源**，
+/// 两边由 `gh3220FunctionNames.test.ts` 断言一致。
+pub fn function_name(function_id: u8) -> String {
+    match function_id {
+        0 => "ADT".to_string(),
+        1 => "HR".to_string(),
+        2 => "HRV".to_string(),
+        3 => "HSM".to_string(),
+        4 => "FPBP".to_string(),
+        5 => "PWA".to_string(),
+        6 => "SPO2".to_string(),
+        7 => "ECG".to_string(),
+        8 => "PWTT".to_string(),
+        9 => "SOFT_ADT_GREEN".to_string(),
+        10 => "BT".to_string(),
+        11 => "RESP".to_string(),
+        12 => "AF".to_string(),
+        15 => "SOFT_ADT_IR".to_string(),
+        19 => "LEAD_DET".to_string(),
+        other => format!("FUNC{other}"),
+    }
+}
+
 /// 单条命令默认超时（毫秒）
 ///
 /// 真机在持续上报数据时，BLE 通知会挤占命令响应；800ms 在 Rust/BlueZ 链路上
@@ -185,6 +211,8 @@ pub struct Gh3220EventPayload {
 pub struct Gh3220ErrorEvent {
     pub code: String,
     pub message: String,
+    #[serde(default)]
+    pub ts_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema)]
@@ -241,6 +269,8 @@ pub struct Gh3220CsvConfig {
     pub enabled: bool,
     pub output_dir: String,
     pub idle_close_secs: u64,
+    /// 是否在 CSV 首行写 JSON 信息行（与 GH3036 对齐）
+    pub info_row: bool,
 }
 
 impl Default for Gh3220CsvConfig {
@@ -256,6 +286,7 @@ impl Default for Gh3220CsvConfig {
             enabled: true,
             output_dir,
             idle_close_secs: DEFAULT_CSV_IDLE_CLOSE_SECS,
+            info_row: true,
         }
     }
 }

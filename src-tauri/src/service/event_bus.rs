@@ -539,6 +539,8 @@ pub mod topics {
     pub const GH3220_EVENT: &str = "gh3220:event";
     pub const GH3220_STATS: &str = "gh3220:stats";
     pub const GH3220_ERROR: &str = "gh3220:error";
+    /// 帧流看门狗状态变化（stalled=true 表示超过阈值未收到帧）
+    pub const GH3220_STREAM_STALLED: &str = "gh3220:stream:stalled";
 
     pub const PROTOCOL_PARSED: &str = "protocol:parsed";
     pub const PROTOCOL_ERROR: &str = "protocol:error";

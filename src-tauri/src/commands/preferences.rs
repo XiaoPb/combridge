@@ -204,6 +204,44 @@ pub async fn update_gh3036_csv_preferences(
     Ok(())
 }
 
+/// 更新 GH3220 CSV 偏好（对齐 `update_gh3036_csv_preferences`）。
+///
+/// 计划 §7 W4：此前 GH3220 只能通过 `gh3220_update_preferences` 整包保存，
+/// 且没有「目录可写性」校验；这里补齐单点保存 + 立即同步到 manager。
+#[tauri::command]
+pub async fn update_gh3220_csv_preferences(
+    persistence: State<'_, StatePersistenceRef>,
+    manager: State<'_, crate::gh3220::Gh3220ManagerRef>,
+    enabled: bool,
+    output_dir: String,
+    idle_close_secs: Option<u64>,
+) -> Result<()> {
+    debug!("更新GH3220 CSV偏好设置");
+
+    let persistence = persistence.inner().write().await;
+    let mut prefs = persistence
+        .load_preferences()
+        .await
+        .unwrap_or_else(|_| Preferences::default());
+
+    // 未传该参数时保留已保存的值，避免旧前端把配置覆盖成默认
+    let idle_close_secs = idle_close_secs.unwrap_or(prefs.gh3220.csv.idle_close_secs);
+
+    prefs.gh3220.csv.enabled = enabled;
+    prefs.gh3220.csv.output_dir = output_dir.clone();
+    prefs.gh3220.csv.idle_close_secs = idle_close_secs;
+
+    persistence.save_preferences(&prefs).await.map_err(|e| {
+        error!("保存偏好设置失败: {}", e);
+        e
+    })?;
+
+    manager.inner().set_csv_config(prefs.gh3220.to_csv_config());
+
+    info!("GH3220 CSV偏好设置已更新并同步到后端");
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn update_menu_visibility_preferences(
     persistence: State<'_, StatePersistenceRef>,

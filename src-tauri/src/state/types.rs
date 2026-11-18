@@ -586,6 +586,7 @@ impl Gh3220Preferences {
             enabled: self.csv.enabled,
             output_dir: self.csv.output_dir.clone(),
             idle_close_secs: self.csv.idle_close_secs,
+            info_row: true,
         }
     }
 }

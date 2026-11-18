@@ -60,7 +60,10 @@ const DeviceTitleTabs: React.FC = () => {
   };
 
   return (
-    <div className="title-tabs-container">
+    // 外层是「芯片切换器 + 页签」的横向排布容器；
+    // 内层才是页签滚动区。两者必须用不同类名：此前都写 title-tabs-container，
+    // 导致样式规则套在自己身上，滚动区算不出溢出，窄窗口下页签被裁掉且点不到。
+    <div className="title-bar-leading">
       <Segmented
         size="small"
         value={activeChip.id}

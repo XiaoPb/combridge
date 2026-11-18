@@ -64,7 +64,8 @@
     "max": "最大值",
     "min": "最小值",
     "avg": "平均值",
-    "diff": "差值"
+    "diff": "差值",
+    "time": "时间"
   },
   "sidebar": {
     "xAxisRange": "X轴范围",

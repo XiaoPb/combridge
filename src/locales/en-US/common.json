@@ -110,5 +110,7 @@
     "restore": "Restore",
     "close": "Close",
     "switchLanguage": "Switch language"
-  }
+  },
+  "data": "Data",
+  "direction": "Direction"
 }

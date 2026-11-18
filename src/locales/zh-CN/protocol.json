@@ -240,6 +240,9 @@
     "configParsed": "解析到 {{count}} 个寄存器",
     "configDownloadFailed": "配置下载失败",
     "configParseFailed": "配置解析失败",
-    "selectBleDeviceEmpty": "暂无已连接的蓝牙设备：请先在「蓝牙」页扫描并连接 GH3036"
+    "selectBleDeviceEmpty": "暂无已连接的蓝牙设备：请先在「蓝牙」页扫描并连接 GH3036",
+    "csvConfigSaved": "CSV 配置已保存",
+    "selectFunction": "选择功能",
+    "streamStalledTitle": "设备已停止发送数据"
   }
 }

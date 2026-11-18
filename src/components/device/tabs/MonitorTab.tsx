@@ -52,7 +52,10 @@ const MetricCardRow: React.FC<{
   readings: ReturnType<typeof useDeviceMetrics>['readings'];
   ns: string;
 }> = ({ readings, ns }) => {
-  const { t } = useTranslation(ns);
+  // 显式传 ns：切芯片时 ns 会变，而 useTranslation(ns) 的 ns 只在挂载时解析
+  const { t: tRoot } = useTranslation();
+  const t = (key: string, options?: Record<string, unknown>) =>
+    tRoot(key, { ns, defaultValue: key, ...options });
 
   return (
     <Row gutter={8}>

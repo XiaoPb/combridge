@@ -110,5 +110,7 @@
     "restore": "还原",
     "close": "关闭",
     "switchLanguage": "切换语言"
-  }
+  },
+  "data": "数据",
+  "direction": "方向"
 }

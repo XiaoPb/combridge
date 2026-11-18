@@ -15,7 +15,11 @@ const { Text } = Typography;
  */
 const Gh3036DebugTab: React.FC = () => {
   const { profile } = useDevice();
-  const { t } = useTranslation('gh3036');
+  // 显式传 ns：本组件挂在统一设备页下，若写死 'gh3036' 则切换到 GH3220 后
+  // 仍用 gh3036 命名空间，界面会出现 debug.sections.raw 这类字面量。
+  const { t: tRoot } = useTranslation();
+  const t = (key: string, options?: Record<string, unknown>) =>
+    tRoot(key, { ns: profile.ns, defaultValue: key, ...options });
 
   const rpcConfig = useGh3036Store((s) => s.rpcConfig);
   const txChannel = useGh3036Store((s) => s.txChannel);

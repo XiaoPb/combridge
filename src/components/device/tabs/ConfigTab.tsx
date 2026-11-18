@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Collapse } from 'antd';
 import { CodeOutlined, SettingOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -19,9 +19,17 @@ import Gh3220CommandConsole from '../../../pages/Gh3220/Gh3220CommandConsole';
 
 const ConfigTab: React.FC = () => {
   const { profile } = useDevice();
-  const { t: tDevice } = useTranslation(profile.id === 'gh3220' ? 'gh3220' : 'protocol');
-
   const isGh3220 = profile.id === 'gh3220';
+
+  // ⚠️ 不能用 useTranslation(<动态表达式>)：ns 只在挂载时解析一次，
+  // 切换芯片后仍用上一个芯片的命名空间，界面会出现 `config.commandsTitle` 这类字面量。
+  // 改为根 t + 每次调用显式传 ns。
+  const { t: tRoot } = useTranslation();
+  const tDevice = useCallback(
+    (key: string, options?: Record<string, unknown>) =>
+      tRoot(key, { ns: isGh3220 ? 'gh3220' : 'protocol', defaultValue: key, ...options }),
+    [tRoot, isGh3220]
+  );
 
   const action = isGh3220 ? <Gh3220ChannelConfig /> : <Gh3036ChannelConfig />;
   const commands = isGh3220 ? <Gh3220CommandConsole /> : <Gh3036RpcList />;
@@ -57,3 +65,4 @@ const ConfigTab: React.FC = () => {
 };
 
 export default ConfigTab;
+

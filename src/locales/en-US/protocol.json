@@ -240,6 +240,9 @@
     "configParsed": "Parsed {{count}} registers",
     "configDownloadFailed": "Failed to download config",
     "configParseFailed": "Failed to parse config",
-    "selectBleDeviceEmpty": "No connected BLE device: scan and connect GH3036 on the BLE page first"
+    "selectBleDeviceEmpty": "No connected BLE device: scan and connect GH3036 on the BLE page first",
+    "csvConfigSaved": "CSV config saved",
+    "selectFunction": "Select function",
+    "streamStalledTitle": "Device stopped sending data"
   }
 }

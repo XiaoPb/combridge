@@ -216,7 +216,13 @@
     "quickConnectNotFound": "No matching device found",
     "quickConnectTargetRequired": "Enter a BLE name or MAC",
     "quickConnectUuidMissing": "Configured TX/RX UUID was not found on the device",
-    "quickConnectUnnamed": "Unnamed device"
+    "quickConnectUnnamed": "Unnamed device",
+    "placeholderTitle": "Factory test is not wired up for {{chip}} yet",
+    "placeholderHint": "The tab is reserved; connecting it needs no structural change.",
+    "prerequisites": "Prerequisites",
+    "prereqThreshold": "Limit config",
+    "prereqRegisters": "Register config files",
+    "prereqDir": "Factory working directory"
   },
   "threshold": {
     "title": "Factory Config Generator",
@@ -267,5 +273,19 @@
     "serial": "Serial",
     "ble": "BLE",
     "tcp": "TCP debug"
+  },
+  "debug": {
+    "sections": {
+      "raw": "Debug info"
+    },
+    "initialized": "Initialized",
+    "running": "Capturing",
+    "yes": "Yes",
+    "no": "No",
+    "txChannel": "TX channel",
+    "rxChannel": "RX channel",
+    "rpcKeys": "RPC keys",
+    "workMode": "Work mode",
+    "selectedFunctions": "Selected functions"
   }
 }

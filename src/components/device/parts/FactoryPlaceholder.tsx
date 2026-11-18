@@ -14,8 +14,14 @@ const { Text } = Typography;
 export const FactoryPlaceholder: React.FC<{
   chipLabel: string;
   kind: 'test' | 'threshold';
-}> = ({ chipLabel, kind }) => {
-  const { t } = useTranslation('gh3036');
+  /** 文案命名空间；缺省 gh3036（占位文案就放在那里） */
+  ns?: string;
+}> = ({ chipLabel, kind, ns = 'gh3036' }) => {
+  // 显式传 ns：本组件被两个芯片复用，若用 useTranslation(ns) 会在切芯片后
+  // 停留在旧命名空间，导致界面直接显示 factory.placeholderTitle 这类字面量。
+  const { t: tRoot } = useTranslation();
+  const t = (key: string, options?: Record<string, unknown>) =>
+    tRoot(key, { ns, defaultValue: key, ...options });
 
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: '8px 0' }}>

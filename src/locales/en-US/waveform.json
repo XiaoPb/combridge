@@ -64,7 +64,8 @@
     "max": "Max",
     "min": "Min",
     "avg": "Avg",
-    "diff": "Diff"
+    "diff": "Diff",
+    "time": "Time"
   },
   "sidebar": {
     "xAxisRange": "X-Axis Range",

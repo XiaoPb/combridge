@@ -1,5 +1,4 @@
 import React from 'react';
-import { useTranslation } from 'react-i18next';
 import { useDevice } from '../DeviceProvider';
 import Gh3036VersionTab from '../../../pages/Gh3036/VersionTab';
 import Gh3220VersionTab from '../../../pages/Gh3220/VersionTab';
@@ -13,10 +12,11 @@ import Gh3220VersionTab from '../../../pages/Gh3220/VersionTab';
  */
 const VersionTab: React.FC = () => {
   const { profile } = useDevice();
-  const { t } = useTranslation(profile.ns);
-  void t;
 
+  // 子组件各自持有自己的 useTranslation('gh3036' | 'gh3220')，这里不需要 t。
+  // 注意不要写成 useTranslation(profile.ns)：ns 只在挂载时解析，切芯片后不更新。
   return profile.id === 'gh3220' ? <Gh3220VersionTab /> : <Gh3036VersionTab />;
 };
 
 export default VersionTab;
+

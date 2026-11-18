@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { ConfigProvider, Spin, Result, Button, message } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
@@ -37,6 +37,15 @@ function LegacyChipRedirect({ chip }: { chip: string }) {
     navigate(`/device?chip=${chip}`, { replace: true });
   }, [chip, navigate]);
   return <PageLoader />;
+}
+
+/**
+ * 随路由重置的 ErrorBoundary。
+ * 原先 ErrorBoundary 挂在 Routes 外层且无 key，一页抛错后整站都停在错误页。
+ */
+function RouteScopedErrorBoundary({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
 }
 
 interface PageLoaderProps {
@@ -273,7 +282,7 @@ function AppContent() {
             path="*"
             element={
               <MainLayout>
-                <ErrorBoundary>
+                <RouteScopedErrorBoundary>
                   <Suspense fallback={<PageLoader onLoadTimeout={handleLoadTimeout} />}>
                     <Routes>
                       <Route path="/" element={<HomePage />} />
@@ -290,7 +299,7 @@ function AppContent() {
                       <Route path="/ota" element={<OtaPage />} />
                     </Routes>
                   </Suspense>
-                </ErrorBoundary>
+                </RouteScopedErrorBoundary>
               </MainLayout>
             }
           />
@@ -309,4 +318,5 @@ function App() {
 }
 
 export default App;
+
 

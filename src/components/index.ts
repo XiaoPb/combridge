@@ -1,6 +1,5 @@
 export { default as MainLayout } from './Layout/MainLayout';
 export { default as Sidebar } from './Layout/Sidebar';
-export { default as Header } from './Layout/Header';
 
 export { default as TitleBar } from './TitleBar';
 export { default as SerialTitleTabs } from './TitleBar/SerialTitleTabs';
@@ -16,3 +15,4 @@ export { default as HexInput } from './Common/HexInput';
 export { default as DataLogger } from './DataLogger';
 export { default as UpdateModal } from './UpdateModal';
 export { default as McpConfirmModal } from './McpConfirmModal';
+

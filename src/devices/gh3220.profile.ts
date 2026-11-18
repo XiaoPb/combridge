@@ -10,7 +10,7 @@
 
 import { ThunderboltOutlined } from '@ant-design/icons';
 import type { ChipProfile } from './types';
-import { buildDeviceTabs } from './registry';
+import { buildDeviceTabs } from './tabs';
 import { GH3220_FUNCTION_LIST } from '../constants/gh3220Functions';
 import { GH3220_COMMAND_CATALOG } from '../constants/gh3220CommandSchema';
 import { GH3220_METRICS } from './catalog/gh3220.metrics';
@@ -39,7 +39,7 @@ export const GH3220_PROFILE: ChipProfile = {
     debugTcp: true,
   },
 
-  tabs: buildDeviceTabs('gh3220').map((tab) => ({ ...tab, visibilityModule: 'gh3220' })),
+  tabs: buildDeviceTabs('gh3220', 'gh3220'),
   commands: GH3220_COMMAND_CATALOG,
   functions: GH3220_FUNCTION_LIST.map((info) => ({
     id: info.id,
@@ -101,3 +101,4 @@ export const GH3220_PROFILE: ChipProfile = {
   factory: { test: 'placeholder', threshold: 'placeholder' },
   deviceNameHints: ['GH3220', 'GH3X2X'],
 };
+

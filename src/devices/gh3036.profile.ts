@@ -9,7 +9,7 @@
 
 import { HeartOutlined } from '@ant-design/icons';
 import type { ChipProfile, MetricDef } from './types';
-import { buildDeviceTabs } from './registry';
+import { buildDeviceTabs } from './tabs';
 
 /**
  * GH3036 指标：索引语义来自 `gh3036Store.ts:422-471`。
@@ -100,7 +100,7 @@ export const GH3036_PROFILE: ChipProfile = {
     debugTcp: false,
   },
 
-  tabs: buildDeviceTabs('gh3036').map((tab) => ({ ...tab, visibilityModule: 'gh3036' })),
+  tabs: buildDeviceTabs('gh3036', 'gh3036'),
   commands: [], // GH3036 命令由后端 rpcCommands 动态提供（见 Gh3036RpcList）
   functions: GH3036_FUNCTIONS,
   metrics: GH3036_METRICS,
@@ -159,3 +159,4 @@ export const GH3036_PROFILE: ChipProfile = {
   factory: { test: 'full', threshold: 'full' },
   deviceNameHints: ['GH3036', 'GH3X2X'],
 };
+

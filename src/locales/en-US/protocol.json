@@ -239,6 +239,7 @@
     "factoryResultSuccess": "Factory result: {{value}}",
     "configParsed": "Parsed {{count}} registers",
     "configDownloadFailed": "Failed to download config",
-    "configParseFailed": "Failed to parse config"
+    "configParseFailed": "Failed to parse config",
+    "selectBleDeviceEmpty": "No connected BLE device: scan and connect GH3036 on the BLE page first"
   }
 }

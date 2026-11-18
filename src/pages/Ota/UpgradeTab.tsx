@@ -138,14 +138,25 @@ export const UpgradeTab: React.FC = () => {
             <Space direction="vertical" style={{ width: '100%' }}>
               <Select
                 style={{ width: '100%' }}
-                placeholder={t('device.placeholder')}
+                placeholder={
+                  connected.length === 0 ? t('device.none') : t('device.placeholder')
+                }
                 value={address}
-                disabled={running}
+                disabled={running || connected.length === 0}
                 onChange={setAddress}
                 options={connected.map((c) => ({
                   value: c.address,
                   label: c.name ? `${c.name} (${c.address})` : c.address,
                 }))}
+                // 下拉本身也要给出原因，否则展开只看到 antd 默认的「暂无数据」
+                notFoundContent={
+                  <div style={{ padding: 8, maxWidth: 240 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('device.none')}
+                    </Typography.Text>
+                  </div>
+                }
+                aria-label={t('device.placeholder')}
               />
               {connected.length === 0 && <Alert type="warning" showIcon message={t('device.none')} />}
               {deviceInfo && (

@@ -71,7 +71,9 @@ describe('UpgradeTab', () => {
   it('shows a warning and disables start when no BLE device is connected', () => {
     render(<UpgradeTab />);
 
-    expect(screen.getByText('device.none')).toBeTruthy();
+    // 「无设备」提示现在同时出现在 Alert 与 Select 的 placeholder，
+    // 因此用 getAllByText 断言「至少一处」，而不是要求唯一
+    expect(screen.getAllByText('device.none').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /actions\.start/ })).toHaveProperty('disabled', true);
   });
 

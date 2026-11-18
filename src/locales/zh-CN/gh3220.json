@@ -279,7 +279,8 @@
     "adtDefault": "默认",
     "adtWorn": "佩戴中",
     "adtOff": "已脱落",
-    "adtNotAlive": "非活体"
+    "adtNotAlive": "非活体",
+    "selectFunctionEmpty": "暂无可用功能：开始采样后，收到数据的功能会自动出现"
   },
   "control": {
     "samplingTitle": "采样控制",

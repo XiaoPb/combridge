@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Card, Empty, InputNumber, Select, Space, Tooltip } from 'antd';
+import { Button, Card, Empty, InputNumber, Select, Space, Tooltip, Typography } from 'antd';
 import { ClearOutlined, ClockCircleOutlined, SettingOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+
+const { Text } = Typography;
 import { useGh3220Store } from '../../../stores/gh3220Store';
 import { GH3220_SELECT_OPTIONS } from '../../../constants/gh3220CommandSchema';
 import {
@@ -164,7 +166,21 @@ const WaveformCard: React.FC = () => {
               value={activeFunctionId ?? undefined}
               onChange={(value) => setSelectedFunctionId(value)}
               options={functionOptions}
-              placeholder={t('monitor.selectFunction')}
+              placeholder={
+                functionOptions.length === 0
+                  ? t('monitor.selectFunctionEmpty')
+                  : t('monitor.selectFunction')
+              }
+              // 无功能可选时给出明确提示，而不是一个「点了没反应」的空下拉
+              disabled={functionOptions.length === 0}
+              notFoundContent={
+                <div style={{ padding: 8, maxWidth: 220 }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('monitor.selectFunctionEmpty')}
+                  </Text>
+                </div>
+              }
+              aria-label={t('monitor.selectFunction')}
             />
             <Button size="small" icon={<ClearOutlined />} onClick={clearWaveformData}>
               {t('monitor.clearData')}
@@ -193,3 +209,4 @@ const WaveformCard: React.FC = () => {
 };
 
 export default WaveformCard;
+

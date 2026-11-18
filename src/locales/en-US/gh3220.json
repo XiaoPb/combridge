@@ -279,7 +279,8 @@
     "adtDefault": "Default",
     "adtWorn": "Worn",
     "adtOff": "Off",
-    "adtNotAlive": "Not alive"
+    "adtNotAlive": "Not alive",
+    "selectFunctionEmpty": "No functions yet: they appear once data arrives after capture starts"
   },
   "control": {
     "samplingTitle": "Sampling Control",

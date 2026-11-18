@@ -105,7 +105,8 @@
     "hrvConfidence0": "Unreliable",
     "hrvConfidence25": "Low",
     "hrvConfidence75": "High",
-    "hrvConfidence100": "Reliable"
+    "hrvConfidence100": "Reliable",
+    "selectFunctionEmpty": "No functions yet: they appear once data arrives"
   },
   "version": {
     "title": "Device Version Info",

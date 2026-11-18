@@ -105,7 +105,8 @@
     "hrvConfidence0": "不可信",
     "hrvConfidence25": "较低",
     "hrvConfidence75": "较高",
-    "hrvConfidence100": "可信"
+    "hrvConfidence100": "可信",
+    "selectFunctionEmpty": "暂无可用功能：开始产测/采样后，收到数据的功能会自动出现"
   },
   "version": {
     "title": "设备版本信息",

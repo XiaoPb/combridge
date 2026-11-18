@@ -30,7 +30,8 @@
     "capacity": "Buffer Capacity",
     "create": "Create",
     "delete": "Delete Buffer",
-    "created": "Buffer created successfully"
+    "created": "Buffer created successfully",
+    "selectPlaceholderEmpty": "No buffers yet: start capture on the Device page, or create one below"
   },
   "parser": {
     "title": "Parser Configuration",

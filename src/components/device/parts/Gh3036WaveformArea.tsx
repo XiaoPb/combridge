@@ -1,7 +1,9 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert } from 'antd';
+import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert, Typography } from 'antd';
 import { ClearOutlined, SettingOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+
+const { Text } = Typography;
 import { listen } from '@tauri-apps/api/event';
 import { useGh3036Store } from '../../../stores/gh3036Store';
 import MultiLineChart from '../../../pages/Waveform/MultiLineChart';
@@ -227,7 +229,21 @@ const Gh3036WaveformArea: React.FC = () => {
                 value={selectedFunctionId}
                 onChange={setSelectedFunctionId}
                 options={functionOptions}
-                placeholder={t('monitor.selectFunction')}
+                placeholder={
+                  functionOptions.length === 0
+                    ? t('monitor.selectFunctionEmpty')
+                    : t('monitor.selectFunction')
+                }
+                // 尚未收到任何功能数据时给出明确原因，而不是一个空下拉
+                disabled={functionOptions.length === 0}
+                notFoundContent={
+                  <div style={{ padding: 8, maxWidth: 220 }}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('monitor.selectFunctionEmpty')}
+                    </Text>
+                  </div>
+                }
+                aria-label={t('monitor.selectFunction')}
               />
               <Button
                 size="small"
@@ -284,3 +300,4 @@ const Gh3036WaveformArea: React.FC = () => {
 };
 
 export default Gh3036WaveformArea;
+

@@ -232,7 +232,21 @@ const Gh3036ChannelConfig: React.FC = () => {
                   value={channelConfig.bleDevice}
                   onChange={(value) => updateChannelConfig({ bleDevice: value })}
                   options={bleOptions}
-                  placeholder={t('gh3036.selectBleDevice')}
+                  placeholder={
+                    bleOptions.length === 0
+                      ? t('gh3036.selectBleDeviceEmpty')
+                      : t('gh3036.selectBleDevice')
+                  }
+                  // 空列表时给出具体原因，避免只有一个「暂无数据」的空框
+                  disabled={bleOptions.length === 0}
+                  notFoundContent={
+                    <div style={{ padding: 8, maxWidth: 240 }}>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {t('gh3036.selectBleDeviceEmpty')}
+                      </Text>
+                    </div>
+                  }
+                  aria-label={t('gh3036.selectBleDevice')}
                   style={{ width: '100%' }}
                 />
                 <Divider style={{ margin: '4px 0' }} />

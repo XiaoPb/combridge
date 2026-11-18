@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Segmented } from 'antd';
 import { usePageTabsStore } from '../../stores/pageTabsStore';
@@ -22,7 +22,16 @@ const DeviceTitleTabs: React.FC = () => {
   // 以 store 为唯一权威（与 DevicePage 一致）：URL 只负责首屏恢复，
   // 由 DevicePage 负责回写，避免两处各自推导导致标题栏与内容区不一致。
   const activeChip = getChipProfile(deviceChip);
-  const { t } = useTranslation(activeChip.ns);
+
+  // 注意：useTranslation(ns) 的 ns 只在组件挂载时取一次，
+  // 切换芯片后不会切换命名空间 → 标题栏会一直显示上一个芯片的文案。
+  // 这里不依赖 hook 的 ns，而是每次渲染显式传入当前芯片的命名空间。
+  const { t: tRoot } = useTranslation();
+  const t = useCallback(
+    (key: string, options?: Record<string, unknown>) =>
+      tRoot(key, { ns: activeChip.ns, defaultValue: key, ...options }),
+    [tRoot, activeChip.ns]
+  );
 
   const tabVisibility = menuVisibility.home[activeChip.id as keyof typeof menuVisibility.home]
     ?.tabs as Record<string, boolean> | undefined;
@@ -92,5 +101,6 @@ const DeviceTitleTabs: React.FC = () => {
 };
 
 export default DeviceTitleTabs;
+
 
 

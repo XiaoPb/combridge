@@ -1,11 +1,9 @@
 import { useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 import { useGh3220Store } from '../../../stores/gh3220Store';
 import { useGh3036Store } from '../../../stores/gh3036Store';
 import type { AlgoCarrier, MetricReading } from '../../../devices/metricProjection';
 import { computeMetricReadings } from '../../../devices/metricProjection';
 import type { ChipProfile } from '../../../devices/types';
-import { formatFunctionMaskNames, resolveGh3220Lang } from '../../../constants/gh3220Functions';
 
 /**
  * 把各芯片 store 的数据归一成 `MetricDef` 能消费的输入（计划 W3）。
@@ -21,9 +19,6 @@ export interface DeviceMetricsResult {
 }
 
 export function useDeviceMetrics(profile: ChipProfile): DeviceMetricsResult {
-  const { i18n } = useTranslation();
-  const lang = resolveGh3220Lang(i18n.language);
-
   const gh3220Records = useGh3220Store((s) => s.records);
   const gh3220DeviceInfo = useGh3220Store((s) => s.deviceInfo);
 
@@ -63,10 +58,17 @@ export function useDeviceMetrics(profile: ChipProfile): DeviceMetricsResult {
   }, [profile.id, gh3036VitalSigns]);
 
   // 设备回读的已开启功能位（GH3220 的 WORK_MODE 下发结果）
+  //
+  // 注意：`MetricDef.requiresFunction` 用的是功能 **key**（如 'hr'、'spo2'），
+  // 而 `formatFunctionMaskNames` 返回的是**显示名**（如 '心率 HR'）。
+  // 之前直接用显示名构造集合，导致已开启 HR 时指标卡仍显示「未开启」。
   const openedFunctions = useMemo<Set<string>>(() => {
     if (profile.id !== 'gh3220' || !gh3220DeviceInfo) return new Set();
-    return new Set(formatFunctionMaskNames(gh3220DeviceInfo.openedFunc, lang));
-  }, [profile.id, gh3220DeviceInfo, lang]);
+    const mask = gh3220DeviceInfo.openedFunc >>> 0;
+    return new Set(
+      profile.functions.filter((fn) => (mask & fn.mask) !== 0).map((fn) => fn.key)
+    );
+  }, [profile.id, profile.functions, gh3220DeviceInfo]);
 
   const readings = useMemo(
     () =>
@@ -80,3 +82,4 @@ export function useDeviceMetrics(profile: ChipProfile): DeviceMetricsResult {
 
   return { readings, carriers, storeLookup, openedFunctions };
 }
+

@@ -100,8 +100,12 @@ const DevicePageInner: React.FC<{
   activeTabKey: string;
   needsConnectionHint: boolean;
 }> = ({ profile, activeTabKey, needsConnectionHint }) => {
-  const { t } = useTranslation(profile.ns);
+  // 同样的坑：useTranslation(ns) 的 ns 是挂载期常量，
+  // 切芯片后必须显式传 ns，否则提示条仍用上一个芯片的文案。
+  const { t: tRoot } = useTranslation();
   const { t: tCommon } = useTranslation('common');
+  const t = (key: string, options?: Record<string, unknown>) =>
+    tRoot(key, { ns: profile.ns, defaultValue: key, ...options });
   const { disconnected, error } = useDeviceStatus(profile.id);
 
   const ActiveRenderer = TAB_RENDERERS[activeTabKey] ?? MonitorTab;

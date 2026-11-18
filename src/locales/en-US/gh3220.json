@@ -3,7 +3,9 @@
     "config": "Config",
     "monitor": "Monitor",
     "version": "Version",
-    "debug": "Debug"
+    "debug": "Debug",
+    "factory": "Factory Test",
+    "threshold": "Factory Config Generator"
   },
   "state": {
     "disconnected": "Disconnected",
@@ -240,7 +242,32 @@
       "connecting": "Connecting",
       "ready": "Ready",
       "capturing": "Capturing"
-    }
+    },
+    "startCapture": "Start capture",
+    "stopCapture": "Stop capture",
+    "streamStalledTitle": "Device stopped sending data",
+    "streamStalledDesc": "The waveform is frozen but the link is still up. Measurement may have been stopped on the device or the sampling pipeline stalled; check the device and start again.",
+    "algoResults": "Algorithm results (ALGO_RESULT)",
+    "algoIndex": "Index",
+    "algoMeaning": "Meaning",
+    "algoValue": "Value",
+    "algoUnit": "Unit",
+    "algoIgnored": "Ignored",
+    "noAlgoData": "No algorithm results yet; start capture to see them",
+    "confidence": "Confidence",
+    "functionOff": "Not enabled",
+    "notConnected": "Device not connected; connect it on the Config tab first",
+    "hr": "Heart rate",
+    "spo2": "SpO2",
+    "hrv": "HRV",
+    "adt": "Wear detection",
+    "snr": "SNR",
+    "rValue": "R value",
+    "rriCount": "RRI count",
+    "adtDefault": "Default",
+    "adtWorn": "Worn",
+    "adtOff": "Off",
+    "adtNotAlive": "Not alive"
   },
   "control": {
     "samplingTitle": "Sampling Control",
@@ -340,7 +367,8 @@
       "capture": "Capture & CSV",
       "control": "Sampling Commands",
       "events": "Chip Events",
-      "channel": "TCP Debug Channel / Raw Frames"
+      "channel": "TCP Debug Channel / Raw Frames",
+      "raw": "Debug info"
     },
     "channelTitle": "TCP Debug Channel",
     "enable": "Enable",
@@ -368,6 +396,38 @@
     "frameChannelMask": "channel_mask",
     "framePackageType": "package_type",
     "frameDataLen": "data_len",
-    "template": "Pick a template"
-  }
+    "template": "Pick a template",
+    "initialized": "Initialized",
+    "running": "Capturing",
+    "yes": "Yes",
+    "no": "No",
+    "txChannel": "TX channel",
+    "rxChannel": "RX channel",
+    "rpcKeys": "RPC keys",
+    "workMode": "Work mode",
+    "selectedFunctions": "Selected functions"
+  },
+  "metrics": {
+    "hr": "Heart rate (HBA)",
+    "spo2": "SpO2",
+    "hrv": "Heart rate variability",
+    "adt": "Wear detection",
+    "snr": "SNR",
+    "rValue": "R value",
+    "rriCount": "RRI count",
+    "adtDefault": "Default",
+    "adtWorn": "Worn",
+    "adtOff": "Off",
+    "adtNotAlive": "Not alive"
+  },
+  "factory": {
+    "placeholderTitle": "Factory test is not wired up for {{chip}} yet",
+    "placeholderHint": "The tab is reserved; connecting it needs no structural change.",
+    "prerequisites": "Prerequisites",
+    "prereqThreshold": "Limit config",
+    "prereqRegisters": "Register config files",
+    "prereqDir": "Factory working directory"
+  },
+  "switchChip": "Switch chip",
+  "tabsLabel": "Device tabs"
 }

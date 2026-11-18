@@ -5,7 +5,8 @@
     "monitor": "Data Monitor",
     "version": "Version Info",
     "factory": "Factory Test",
-    "threshold": "Factory Config Generator"
+    "threshold": "Factory Config Generator",
+    "debug": "Debug"
   },
   "errors": {
     "initialize": "Failed to initialize GH3036",
@@ -26,12 +27,12 @@
     "quickDisconnect": "Quick disconnect failed"
   },
   "monitor": {
-    "hr": "Heart Rate",
+    "hr": "Heart rate",
     "spo2": "SpO2",
-    "hrv": "HRV",
+    "hrv": "Heart rate variability",
     "hrvRri": "RRI",
-    "hrvRriCount": "RRI Count",
-    "adt": "Wear Status",
+    "hrvRriCount": "RRI count",
+    "adt": "Wear detection",
     "gnadt": "Liveness",
     "ipdPaChart": "IPD/PA Data Trend",
     "rawdataChart": "Rawdata Data Trend",
@@ -90,7 +91,21 @@
     "hrRefCollecting": "Collecting",
     "hrRefCurrentHr": "Current HR",
     "hrRefCollected": "Collected",
-    "hrRefRefresh": "Refresh List"
+    "hrRefRefresh": "Refresh List",
+    "notConnected": "Device not connected; connect it on the Config tab first",
+    "functionOff": "Not enabled",
+    "hrSnr": "SNR",
+    "spo2RValue": "R value",
+    "adtDefault": "Default",
+    "adtWorn": "Worn",
+    "adtOff": "Off",
+    "adtNotAlive": "Not alive",
+    "streamStalledTitle": "Device stopped sending data",
+    "streamStalledDesc": "The waveform is frozen but the link is still up. Measurement may have been stopped on the device or the sampling pipeline stalled; check the device and start again.",
+    "hrvConfidence0": "Unreliable",
+    "hrvConfidence25": "Low",
+    "hrvConfidence75": "High",
+    "hrvConfidence100": "Reliable"
   },
   "version": {
     "title": "Device Version Info",

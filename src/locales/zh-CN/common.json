@@ -53,7 +53,9 @@
     "date": "日期",
     "size": "大小",
     "version": "版本",
-    "author": "作者"
+    "author": "作者",
+    "notConnected": "设备未连接",
+    "configure": "配置"
   },
   "message": {
     "saveSuccess": "保存成功",

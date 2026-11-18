@@ -74,6 +74,18 @@
         "settings": "Preferences",
         "integration": "Integration"
       }
+    },
+    "device": {
+      "name": "Device",
+      "description": "GH3036 / GH3220 chip debugging and factory test",
+      "tabs": {
+        "config": "Config",
+        "monitor": "Monitor",
+        "version": "Version",
+        "factory": "Factory Test",
+        "threshold": "Factory Config",
+        "debug": "Debug"
+      }
     }
   }
 }

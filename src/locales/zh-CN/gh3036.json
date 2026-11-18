@@ -5,7 +5,8 @@
     "monitor": "数据监控",
     "version": "版本信息",
     "factory": "产测",
-    "threshold": "产测配置生成"
+    "threshold": "产测配置生成",
+    "debug": "调试"
   },
   "errors": {
     "initialize": "初始化 GH3036 失败",
@@ -30,8 +31,8 @@
     "spo2": "血氧",
     "hrv": "心率变异性",
     "hrvRri": "RRI",
-    "hrvRriCount": "RRI数量",
-    "adt": "佩戴状态",
+    "hrvRriCount": "RRI 数量",
+    "adt": "佩戴检测",
     "gnadt": "活体检测",
     "ipdPaChart": "IPD/PA 数据趋势",
     "rawdataChart": "Rawdata 数据趋势",
@@ -90,7 +91,21 @@
     "hrRefCollecting": "采集中",
     "hrRefCurrentHr": "当前心率",
     "hrRefCollected": "已采集",
-    "hrRefRefresh": "刷新列表"
+    "hrRefRefresh": "刷新列表",
+    "notConnected": "设备未连接，请先在配置页连接",
+    "functionOff": "未开启",
+    "hrSnr": "SNR",
+    "spo2RValue": "R 值",
+    "adtDefault": "默认",
+    "adtWorn": "佩戴中",
+    "adtOff": "已脱落",
+    "adtNotAlive": "非活体",
+    "streamStalledTitle": "设备已停止发送数据",
+    "streamStalledDesc": "波形已定格，但连接仍在。可能是设备端测量被自动停止或采样管线异常，请检查设备后重新开始采样。",
+    "hrvConfidence0": "不可信",
+    "hrvConfidence25": "较低",
+    "hrvConfidence75": "较高",
+    "hrvConfidence100": "可信"
   },
   "version": {
     "title": "设备版本信息",

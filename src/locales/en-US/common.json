@@ -53,7 +53,9 @@
     "date": "Date",
     "size": "Size",
     "version": "Version",
-    "author": "Author"
+    "author": "Author",
+    "notConnected": "Device not connected",
+    "configure": "Configure"
   },
   "message": {
     "saveSuccess": "Saved successfully",

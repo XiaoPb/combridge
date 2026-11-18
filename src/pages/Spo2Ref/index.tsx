@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ConfigProvider, theme, InputNumber, Button, Space, Typography, message, App } from 'antd';
+import { ConfigProvider, InputNumber, Button, Space, Typography, message, App } from 'antd';
 import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { emit } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -9,10 +9,10 @@ import i18n from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '../../utils/errorMessage';
 import { useTheme } from '../../hooks';
+import { buildThemeConfig } from '../../theme/tokens';
 import { gh3036Api } from '../../api/gh3036';
 import '../../styles/global.css';
 
-const { defaultAlgorithm, darkAlgorithm } = theme;
 const { Text } = Typography;
 
 const QUICK_ADJUSTMENTS = [
@@ -90,15 +90,7 @@ const Spo2RefPage: React.FC = () => {
   };
 
   return (
-    <ConfigProvider
-      locale={antdLocale}
-      theme={{
-        algorithm: isDark ? darkAlgorithm : defaultAlgorithm,
-        token: {
-          colorPrimary: '#1890ff',
-        },
-      }}
-    >
+    <ConfigProvider locale={antdLocale} theme={buildThemeConfig(isDark)}>
       <App>
         <div
           style={{
@@ -166,3 +158,5 @@ const Spo2RefPage: React.FC = () => {
 };
 
 export default Spo2RefPage;
+
+

@@ -74,6 +74,18 @@
         "settings": "偏好设置",
         "integration": "集成"
       }
+    },
+    "device": {
+      "name": "设备",
+      "description": "GH3036 / GH3220 芯片调试与产测",
+      "tabs": {
+        "config": "配置",
+        "monitor": "监控",
+        "version": "版本",
+        "factory": "产测",
+        "threshold": "产测配置",
+        "debug": "调试"
+      }
     }
   }
 }

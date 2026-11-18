@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom';
-import { ConfigProvider, theme, Spin, Result, Button, message } from 'antd';
+import { ConfigProvider, Spin, Result, Button, message } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
 import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
@@ -15,7 +15,7 @@ import { initAllEventListeners, cleanupAllEventListeners } from './services/even
 import MenuVisibilityConfigModal from './components/MenuVisibilityConfigModal';
 import './styles/global.css';
 
-const { defaultAlgorithm, darkAlgorithm } = theme;
+import { buildThemeConfig } from './theme/tokens';
 
 const HomePage = lazy(() => import('./pages/Home'));
 const SerialPage = lazy(() => import('./pages/Serial'));
@@ -140,6 +140,8 @@ function AppContent() {
       i18n.changeLanguage(savedLanguage);
     }
     setAntdLocale(savedLanguage === 'zh-CN' ? zhCN : enUS);
+    // 屏幕阅读器按 <html lang> 选择发音；index.html 里是硬编码 "en"（计划 F9）
+    document.documentElement.lang = savedLanguage;
 
     const unsubscribe = useConfigStore.subscribe((state) => {
       const newLang = state.settings.language || 'zh-CN';
@@ -147,6 +149,7 @@ function AppContent() {
         i18n.changeLanguage(newLang);
       }
       setAntdLocale(newLang === 'zh-CN' ? zhCN : enUS);
+      document.documentElement.lang = newLang;
     });
 
     invoke('show_main_window').catch((err) => {
@@ -242,15 +245,7 @@ function AppContent() {
   }, []);
 
   return (
-    <ConfigProvider
-      locale={antdLocale}
-      theme={{
-        algorithm: isDark ? darkAlgorithm : defaultAlgorithm,
-        token: {
-          colorPrimary: '#1890ff',
-        },
-      }}
-    >
+    <ConfigProvider locale={antdLocale} theme={buildThemeConfig(isDark)}>
       <BrowserRouter>
         <MenuVisibilityConfigModal
           open={menuConfigOpen}
@@ -314,3 +309,4 @@ function App() {
 }
 
 export default App;
+

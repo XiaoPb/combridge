@@ -1155,3 +1155,54 @@ html[lang="en"] .splash-loading span[data-i18n="en"] {
 .chart-context-menu-item:hover {
   background: var(--hover-bg);
 }
+
+/* ==========================================================================
+   可访问性基线（计划 §6.2 / better-interface F2 / F3 / F5）
+   ========================================================================== */
+
+/* 键盘焦点必须可见：全站原先 outline / focus-visible 均为 0 处 */
+:where(button, a, [role='tab'], [role='button'], input, select, textarea, .ant-menu-item):focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+/* 页签以 <button role="tab"> 渲染后，去掉默认按钮外观 */
+button.title-bar-tab {
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+button.title-bar-tab:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+button.title-bar-tab.active {
+  background: var(--item-active-bg);
+  color: var(--primary-color);
+}
+
+/* 语言切换按钮改 <button> 后保持原有圆形图标外观 */
+button.lang-btn {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 尊重系统「减少动态效果」偏好：全站动画/过渡降到可忽略 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

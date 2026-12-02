@@ -11,11 +11,15 @@
 //! 3. 所有解析与校验一律返回结构化错误，不 panic。
 
 pub mod ini;
+pub mod ini_dir;
 pub mod measurement;
+pub mod plan;
 pub mod result_csv;
 pub mod threshold;
 
+pub use ini_dir::{resolve_test_config, IniDirError};
 pub use measurement::{ChannelMeasurement, FactoryComputeMode};
+pub use plan::{plan_steps, FactoryStep, FACTORY_TEST_ITEMS};
 pub use result_csv::{build_row as build_result_row, headers as result_headers, FactoryResultColumns};
 pub use threshold::{
     ChannelEvaluationResult, ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,

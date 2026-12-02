@@ -15,6 +15,7 @@ import { GH3220_FUNCTION_LIST } from '../constants/gh3220Functions';
 import { GH3220_COMMAND_CATALOG } from '../constants/gh3220CommandSchema';
 import { GH3220_METRICS } from './catalog/gh3220.metrics';
 import { GH3220_FUNCTION_NAMES } from './catalog/gh3220.functionNames';
+import { useGh3220Store } from '../stores/gh3220Store';
 
 export const GH3220_PROFILE: ChipProfile = {
   id: 'gh3220',
@@ -100,5 +101,13 @@ export const GH3220_PROFILE: ChipProfile = {
 
   factory: { test: 'placeholder', threshold: 'placeholder' },
   deviceNameHints: ['GH3220', 'GH3X2X'],
+
+  // 统一设备页挂载期间订阅芯片事件（计划 G0-S1）。
+  // 原订阅点在已删除的 `pages/Gh3220/index.tsx` 中，导致指标/波形/错误全部不刷新。
+  // GH3036 不填：它由 `services/eventListeners.ts` 在 App 启动时常驻订阅。
+  eventSubscription: {
+    subscribe: () => useGh3220Store.getState().subscribeEvents(),
+    unsubscribe: () => useGh3220Store.getState().unsubscribeEvents(),
+  },
 };
 

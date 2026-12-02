@@ -245,6 +245,22 @@ export interface DebugSectionDef {
 }
 
 /* -------------------------------------------------------------------------- */
+/* 事件订阅                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 芯片事件的订阅生命周期（计划 G0-S1）。
+ *
+ * 统一设备页挂载时订阅、卸载时释放。GH3036 由 `services/eventListeners.ts`
+ * 常驻订阅（App 启动一次），因此**不提供**该字段；GH3220 原先的订阅点
+ * 藏在已删除的 `pages/Gh3220/index.tsx` 里，需要由设备页接管。
+ */
+export interface ChipEventSubscriptionSpec {
+  subscribe: () => Promise<void>;
+  unsubscribe: () => void;
+}
+
+/* -------------------------------------------------------------------------- */
 /* 芯片 Profile                                                                */
 /* -------------------------------------------------------------------------- */
 
@@ -277,6 +293,8 @@ export interface ChipProfile {
   factory: { test: FactoryCapability; threshold: FactoryCapability };
   /** 设备名过滤（BLE 扫描时高亮/筛选，可空） */
   deviceNameHints?: string[];
+  /** 芯片事件订阅（缺省表示由全局常驻订阅负责，见 `ChipEventSubscriptionSpec`） */
+  eventSubscription?: ChipEventSubscriptionSpec;
 }
 
 /** 统一后的 tab 顺序（两芯片一致，见计划 §5.3 / §5.5） */

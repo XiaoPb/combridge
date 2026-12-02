@@ -86,11 +86,26 @@ describe('profile 内容约束', () => {
   });
 
   it('产测能力：GH3036 完整，GH3220 占位（Q3）', () => {
-    expect(getChipProfile('gh3036').factory).toEqual({ test: 'full', threshold: 'full' });
-    expect(getChipProfile('gh3220').factory).toEqual({
-      test: 'placeholder',
-      threshold: 'placeholder',
-    });
+    const gh3036 = getChipProfile('gh3036').factory;
+    const gh3220 = getChipProfile('gh3220').factory;
+    expect(gh3036.test).toBe('full');
+    expect(gh3036.threshold).toBe('full');
+    expect(gh3220.test).toBe('placeholder');
+    expect(gh3220.threshold).toBe('placeholder');
+  });
+
+  it('占位页的前置条件由 profile 提供，且 GH3220 不再抄 GH3036 的约定（G2-S4）', () => {
+    const gh3036 = getChipProfile('gh3036').factory.prerequisites;
+    const gh3220 = getChipProfile('gh3220').factory.prerequisites;
+
+    expect(gh3036.length).toBeGreaterThan(0);
+    expect(gh3220.length).toBeGreaterThan(0);
+
+    // GH3220 必须提到 ini（厂商功能配置工具导出），且不能出现 GH3036 专属的寄存器文件名
+    expect(gh3220.some((item) => item.value.includes('.ini'))).toBe(true);
+    expect(gh3220.some((item) => item.value.includes('*.config'))).toBe(false);
+    // 两芯片前置条件不能完全相同（否则说明又写死了）
+    expect(JSON.stringify(gh3220)).not.toBe(JSON.stringify(gh3036));
   });
 
   it('两芯片都有 debug 分区（Q4）', () => {

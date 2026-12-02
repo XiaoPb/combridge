@@ -267,6 +267,18 @@ export interface ChipEventSubscriptionSpec {
 /** 产测能力：full = 完整实现，placeholder = 预留占位 */
 export type FactoryCapability = 'full' | 'placeholder';
 
+/**
+ * 产测占位页列出的「接入需要什么」（计划 G2-S4）。
+ *
+ * 必须由芯片描述文件提供：GH3220 的芯片配置来自厂商功能配置工具导出的 ini，
+ * 与 GH3036 的 YAML + 寄存器文件约定不同，写死会在占位页给出误导信息。
+ */
+export interface FactoryPrerequisite {
+  labelKey: string;
+  /** 展示用值（等宽字体）；多段用 ` / ` 分隔 */
+  value: string;
+}
+
 export interface ChipProfile {
   /** 稳定 id，同时是路由参数 `?chip=` 与 preferences key */
   id: string;
@@ -290,7 +302,12 @@ export interface ChipProfile {
   version: VersionSpec;
   csv: CsvSpec;
   debugSections: DebugSectionDef[];
-  factory: { test: FactoryCapability; threshold: FactoryCapability };
+  factory: {
+    test: FactoryCapability;
+    threshold: FactoryCapability;
+    /** 占位页列出的接入前置条件（两芯片不同，见 G2-S4） */
+    prerequisites: FactoryPrerequisite[];
+  };
   /** 设备名过滤（BLE 扫描时高亮/筛选，可空） */
   deviceNameHints?: string[];
   /** 芯片事件订阅（缺省表示由全局常驻订阅负责，见 `ChipEventSubscriptionSpec`） */

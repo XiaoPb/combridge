@@ -99,7 +99,19 @@ export const GH3220_PROFILE: ChipProfile = {
     { key: 'channel', titleKey: 'debug.sections.channel', commandKeys: ['debugStatus', 'packageTest', 'sendRaw'], panel: 'tcp' },
   ],
 
-  factory: { test: 'placeholder', threshold: 'placeholder' },
+  factory: {
+    test: 'placeholder',
+    threshold: 'placeholder',
+    // GH3220 的真实前置条件（计划 G2-S4 / 上游 §5.1）：
+    // 测项阈值用 YAML，芯片配置用厂商「功能配置工具」导出的 ini，
+    // 经 0xA1 LOAD_REG_LIST 下发；没有 GH3036 那样的 TEST1/TEST2 硬件模式。
+    prerequisites: [
+      { labelKey: 'factory.prereqThreshold', value: 'factory_config_GH3220.yaml' },
+      { labelKey: 'factory.prereqChipIni', value: '*.ini（功能配置工具导出）' },
+      { labelKey: 'factory.prereqWorkMode', value: 'WORK_MODE + START（无硬件噪声模式）' },
+      { labelKey: 'factory.prereqResult', value: '<CSV 目录>/factory/factory_gh3220_*.csv' },
+    ],
+  },
   deviceNameHints: ['GH3220', 'GH3X2X'],
 
   // 统一设备页挂载期间订阅芯片事件（计划 G0-S1）。

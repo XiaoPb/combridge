@@ -156,7 +156,16 @@ export const GH3036_PROFILE: ChipProfile = {
     },
   ],
 
-  factory: { test: 'full', threshold: 'full' },
+  factory: {
+    test: 'full',
+    threshold: 'full',
+    // 与 `config/factory/factory_config_GH3036.yaml` + 寄存器文件约定一致
+    prerequisites: [
+      { labelKey: 'factory.prereqThreshold', value: 'factory_config_*.yaml' },
+      { labelKey: 'factory.prereqRegisters', value: '*.config / *.ini' },
+      { labelKey: 'factory.prereqDir', value: 'config/factory' },
+    ],
+  },
   deviceNameHints: ['GH3036', 'GH3X2X'],
 };
 

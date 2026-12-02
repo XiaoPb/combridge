@@ -15,7 +15,14 @@ const ThresholdTab: React.FC = () => {
   if (profile.factory.threshold === 'full') {
     return <Gh3036ThresholdConfigTab />;
   }
-  return <FactoryPlaceholder chipLabel={profile.shortLabel} kind="threshold" ns={profile.ns} />;
+  return (
+    <FactoryPlaceholder
+      chipLabel={profile.shortLabel}
+      kind="threshold"
+      prerequisites={profile.factory.prerequisites}
+      ns={profile.ns}
+    />
+  );
 };
 
 export default ThresholdTab;

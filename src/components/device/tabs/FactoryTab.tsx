@@ -15,7 +15,14 @@ const FactoryTab: React.FC = () => {
   if (profile.factory.test === 'full') {
     return <Gh3036FactoryTestTab />;
   }
-  return <FactoryPlaceholder chipLabel={profile.shortLabel} kind="test" ns={profile.ns} />;
+  return (
+    <FactoryPlaceholder
+      chipLabel={profile.shortLabel}
+      kind="test"
+      prerequisites={profile.factory.prerequisites}
+      ns={profile.ns}
+    />
+  );
 };
 
 export default FactoryTab;

@@ -163,6 +163,13 @@ describe('V3 命令目录一致性', () => {
       // G2-S2：版本页单项刷新（只读，不属于 22 条设备命令）
       'readVersion',
       'getCommandCodes',
+      // G4/G5：产测（不属于 22 条设备命令，走独立命令与流程）
+      'factoryTestValidateConfig',
+      'parseIni',
+      'factoryTestStart',
+      'factoryTestStop',
+      'factoryTestStatus',
+      'factoryTestGetResult',
     ]);
   });
 

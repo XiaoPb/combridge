@@ -154,6 +154,77 @@ export interface Gh3220NamedValueDto {
   nameEn: string;
 }
 
+/* -------------------------------------------------------------------------- */
+/* 产测（计划 G5）                                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface Gh3220FactoryChannelResult {
+  channelIndex: number;
+  value: number | null;
+  pass: boolean;
+  thresholdDisplay: string;
+  operator: string;
+  thresholdValue: number | null;
+  thresholdRange: [number, number] | null;
+  description: string | null;
+}
+
+export interface Gh3220FactoryStepResult {
+  name: string;
+  kind: string;
+  enabled: boolean;
+  pass: boolean;
+  message: string;
+  unit: string | null;
+  samples: number;
+  channels: Gh3220FactoryChannelResult[];
+}
+
+export type Gh3220FactoryStatus =
+  | 'idle'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'stopped';
+
+export interface Gh3220FactoryResult {
+  chip: string;
+  project: string;
+  overall: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  startedAtMs: number;
+  finishedAtMs: number;
+  deviceInfo: string;
+  fwVersion: string;
+  chipVersion: string;
+  openedFunc: number;
+  /** 计划 D2：GH3220 暂无 UID 读取手段，恒为空串 */
+  chipUid: string;
+  steps: Gh3220FactoryStepResult[];
+  csvPath: string | null;
+}
+
+export interface Gh3220FactoryProgress {
+  status: Gh3220FactoryStatus;
+  current: string;
+  index: number;
+  total: number;
+  progress: number;
+  message: string;
+}
+
+export interface Gh3220ValidateReport {
+  project: string | null;
+  totalTests: number;
+  enabledTests: number;
+  iniPath: string | null;
+  iniSummary: string | null;
+  iniTables: string[];
+  iniWarnings: string[];
+  errors: string[];
+}
+
 export interface Gh3220CommandCodeDto {
   key: string;
   cmd: number;

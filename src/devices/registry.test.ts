@@ -85,13 +85,13 @@ describe('profile 内容约束', () => {
     expect(getChipProfile('gh3220').csv.supportsForceNewFile).toBe(false);
   });
 
-  it('产测能力：GH3036 完整，GH3220 占位（Q3）', () => {
+  it('产测能力：两芯片均已完整实现（Q3 的占位已由 G5 落地）', () => {
     const gh3036 = getChipProfile('gh3036').factory;
     const gh3220 = getChipProfile('gh3220').factory;
     expect(gh3036.test).toBe('full');
     expect(gh3036.threshold).toBe('full');
-    expect(gh3220.test).toBe('placeholder');
-    expect(gh3220.threshold).toBe('placeholder');
+    expect(gh3220.test).toBe('full');
+    expect(gh3220.threshold).toBe('full');
   });
 
   it('占位页的前置条件由 profile 提供，且 GH3220 不再抄 GH3036 的约定（G2-S4）', () => {

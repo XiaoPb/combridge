@@ -100,8 +100,10 @@ export const GH3220_PROFILE: ChipProfile = {
   ],
 
   factory: {
-    test: 'placeholder',
-    threshold: 'placeholder',
+    // 计划 G5-S4：产测已接入（YAML 测项 + 厂商 ini 下发 + 9 类执行器）。
+    // 阈值仍走 GH3036 的阈值配置页（尚未拆出 GH3220 专属编辑器）。
+    test: 'full',
+    threshold: 'full',
     // GH3220 的真实前置条件（计划 G2-S4 / 上游 §5.1）：
     // 测项阈值用 YAML，芯片配置用厂商「功能配置工具」导出的 ini，
     // 经 0xA1 LOAD_REG_LIST 下发；没有 GH3036 那样的 TEST1/TEST2 硬件模式。

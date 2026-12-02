@@ -10,6 +10,9 @@ import type {
   Gh3220Status,
   Gh3220CommandCodeDto,
   Gh3220NamedValueDto,
+  Gh3220FactoryProgress,
+  Gh3220FactoryResult,
+  Gh3220ValidateReport,
 } from '../types/gh3220';
 
 export const gh3220Api = {
@@ -139,5 +142,43 @@ export const gh3220Api = {
 
   getCommandCodes(): Promise<Gh3220CommandCodeDto[]> {
     return invoke<Gh3220CommandCodeDto[]>('gh3220_get_command_codes');
+  },
+
+  /* ----------------------------- 产测（G5） ----------------------------- */
+
+  factoryTestValidateConfig(
+    configPath: string,
+    iniPath?: string | null
+  ): Promise<Gh3220ValidateReport> {
+    return invoke<Gh3220ValidateReport>('gh3220_factory_test_validate_config', {
+      configPath,
+      iniPath: iniPath ?? null,
+    });
+  },
+
+  parseIni(path: string): Promise<Gh3220ValidateReport> {
+    return invoke<Gh3220ValidateReport>('gh3220_parse_ini', { path });
+  },
+
+  factoryTestStart(
+    configPath: string,
+    iniPath?: string | null
+  ): Promise<Gh3220FactoryResult> {
+    return invoke<Gh3220FactoryResult>('gh3220_factory_test_start', {
+      configPath,
+      iniPath: iniPath ?? null,
+    });
+  },
+
+  factoryTestStop(): Promise<void> {
+    return invoke<void>('gh3220_factory_test_stop');
+  },
+
+  factoryTestStatus(): Promise<Gh3220FactoryProgress> {
+    return invoke<Gh3220FactoryProgress>('gh3220_factory_test_status');
+  },
+
+  factoryTestGetResult(): Promise<Gh3220FactoryResult | null> {
+    return invoke<Gh3220FactoryResult | null>('gh3220_factory_test_get_result');
   },
 };

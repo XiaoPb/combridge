@@ -317,6 +317,7 @@
   "capture": {
     "notConnected": "请先连接设备",
     "title": "采集控制",
+    "csvAutoStarted": "采样已启动，CSV 记录同步开始（与 GH3036 一致）",
     "autoStart": "自动 WORK_MODE + START",
     "autoStop": "停止时下发 STOP",
     "channels": "通道覆盖",

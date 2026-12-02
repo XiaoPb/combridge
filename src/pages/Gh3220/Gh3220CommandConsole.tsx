@@ -168,6 +168,11 @@ const Gh3220CommandConsole: React.FC = () => {
       const result = await def.invoke(encoded);
       responseText = formatResponse(result);
       message.success(`${t(`commands.list.${def.key}`)} · ${t('commands.success')}`);
+      // 计划 G0-S2：后端在 start() 成功后自动进入采集运行时（与 GH3036 一致：
+      // 设备出数据就该记账）。这里提示一次，让用户知道 CSV 已经开始写。
+      if (def.key === 'start') {
+        message.info(t('capture.csvAutoStarted'));
+      }
     } catch (err) {
       ok = false;
       responseText = formatErrorMessage(err, t('commands.failed'));

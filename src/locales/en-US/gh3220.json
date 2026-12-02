@@ -317,6 +317,7 @@
   "capture": {
     "notConnected": "Connect the device first",
     "title": "Capture Control",
+    "csvAutoStarted": "Sampling started — CSV recording begins automatically (same as GH3036)",
     "autoStart": "Auto WORK_MODE + START",
     "autoStop": "Send STOP on stop",
     "channels": "Channels override",

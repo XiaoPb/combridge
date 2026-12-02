@@ -446,13 +446,26 @@ impl Gh3220Manager {
     }
 
     pub async fn start(&self, func_mask: u32, slot_en: u8) -> Result<u8, Gh3220Error> {
-        self.request_code(Request::start_ctrl(true, 0, slot_en, func_mask))
-            .await
+        let code = self
+            .request_code(Request::start_ctrl(true, 0, slot_en, func_mask))
+            .await?;
+        // 计划 G0-S2：设备已开始出数据 → 进入采集运行时，否则 write_csv 的
+        // `capture.active` 闸门会静默丢弃全部记录（配置页启动时曾一条 CSV 都不写）。
+        if code == 0 {
+            self.enter_capture(func_mask, None, None, false);
+            self.publish_status();
+        }
+        Ok(code)
     }
 
     pub async fn stop(&self, func_mask: u32) -> Result<u8, Gh3220Error> {
-        self.request_code(Request::start_ctrl(false, 0, 0, func_mask))
-            .await
+        let code = self
+            .request_code(Request::start_ctrl(false, 0, 0, func_mask))
+            .await?;
+        // 与 start() 对称：设备停止后退出采集运行时（不重复下发 STOP）
+        self.finish_capture(false).await;
+        self.publish_status();
+        Ok(code)
     }
 
     pub async fn switch_slot_func(
@@ -643,27 +656,66 @@ impl Gh3220Manager {
             .unwrap_or_else(|| self.csv_config().enabled);
 
         self.reset_waveform_buffers();
-
-        {
-            let mut capture = self.lock(&self.capture);
-            *capture = CaptureRuntime {
-                active: true,
-                started_at_ms: now_ms(),
-                records: 0,
-                csv_enabled,
-                channels_override: config.channels_override,
-                func_mask: config.func_mask,
-                auto_stop: config.auto_stop,
-                files: Vec::new(),
-                writers: HashMap::new(),
-            };
-        }
-        {
-            let mut runtime = self.lock(&self.runtime);
-            runtime.state = Gh3220State::Capturing;
-        }
+        self.enter_capture(config.func_mask, config.channels_override, Some(csv_enabled), config.auto_stop);
         self.publish_status();
         Ok(())
+    }
+
+    /// 进入采集运行时（计划 G0-S2）。
+    ///
+    /// 与 GH3036 一致：**只要设备开始出数据，就应该记账**。除了监控页的
+    /// `capture_start()`，配置页/调试页的 `start()` 成功也要走这里，否则
+    /// `write_csv()` 的第一道闸门（`capture.active`）会把数据全部丢掉。
+    ///
+    /// 幂等：已 active 时只更新功能位/通道覆盖/auto_stop，**不清空 writers**
+    /// （避免把正在写的文件提前关掉，导致列宽表头混用）。
+    fn enter_capture(
+        &self,
+        func_mask: u32,
+        channels_override: Option<usize>,
+        csv_enabled: Option<bool>,
+        auto_stop: bool,
+    ) {
+        let csv_switch = csv_enabled.unwrap_or_else(|| self.csv_config().enabled);
+        let mut capture = self.lock(&self.capture);
+        if capture.active {
+            capture.func_mask = func_mask;
+            capture.channels_override = channels_override;
+            capture.auto_stop = auto_stop;
+            return;
+        }
+        *capture = CaptureRuntime {
+            active: true,
+            started_at_ms: now_ms(),
+            records: 0,
+            csv_enabled: csv_switch,
+            channels_override,
+            func_mask,
+            auto_stop,
+            files: Vec::new(),
+            writers: HashMap::new(),
+        };
+        drop(capture);
+
+        let mut runtime = self.lock(&self.runtime);
+        runtime.state = Gh3220State::Capturing;
+    }
+
+    /// 退出采集运行时：flush + 关闭全部 writer，状态回落到 `Ready`。
+    fn leave_capture(&self) {
+        let mut capture = self.lock(&self.capture);
+        for writer in capture.writers.values_mut() {
+            let _ = writer.flush();
+            writer.close();
+        }
+        capture.writers.clear();
+        capture.active = false;
+        drop(capture);
+
+        let mut runtime = self.lock(&self.runtime);
+        if runtime.state == Gh3220State::Capturing {
+            runtime.state = Gh3220State::Ready;
+        }
     }
 
     pub async fn capture_stop(&self) -> Result<(), Gh3220Error> {
@@ -680,24 +732,12 @@ impl Gh3220Manager {
                 .await;
         }
 
-        {
-            let mut runtime = self.lock(&self.runtime);
-            if runtime.state == Gh3220State::Capturing {
-                runtime.state = Gh3220State::Ready;
-            }
-        }
         self.publish_status();
         Ok(())
     }
 
     async fn finish_capture(&self, _send_stop: bool) {
-        let mut capture = self.lock(&self.capture);
-        for writer in capture.writers.values_mut() {
-            let _ = writer.flush();
-            writer.close();
-        }
-        capture.writers.clear();
-        capture.active = false;
+        self.leave_capture();
     }
 
     // ------------------------------------------------------------------
@@ -1161,5 +1201,75 @@ mod tests {
         assert_eq!(parse_u16("0x10").unwrap(), 16);
         assert_eq!(parse_u16("16").unwrap(), 16);
         assert!(parse_u16("zz").is_err());
+    }
+
+    /// 计划 G0-S2：采集运行时状态机（不依赖 BLE/TCP 会话）
+    fn test_manager() -> Gh3220Manager {
+        use crate::commands::waveform::WaveformManager;
+        use crate::device::ble::BleManager;
+
+        let bus = Arc::new(crate::service::event_bus::EventBus::new(16));
+        let ble = Arc::new(BleManager::new(bus.clone()));
+        let waveform = Arc::new(WaveformManager::new());
+        Gh3220Manager::new(ble, bus, Some(waveform))
+    }
+
+    #[test]
+    fn enter_capture_sets_runtime_active() {
+        let mgr = test_manager();
+        assert!(!mgr.capture_status().active);
+
+        mgr.enter_capture(0x2, Some(4), Some(true), false);
+
+        let status = mgr.capture_status();
+        assert!(status.active);
+        assert!(status.csv_enabled);
+        assert_eq!(status.channels_override, Some(4));
+        assert_eq!(mgr.status().state, Gh3220State::Capturing);
+    }
+
+    /// 配置页 `start()` 之后再点监控页启动时不能把正在写的文件清掉
+    #[test]
+    fn enter_capture_is_idempotent_and_keeps_writers() {
+        let mgr = test_manager();
+        mgr.enter_capture(0x2, None, Some(true), false);
+        let started_at = mgr.capture_status().started_at_ms;
+
+        // 模拟「已经写了几条记录」
+        {
+            let mut capture = mgr.lock(&mgr.capture);
+            capture.records = 42;
+        }
+
+        mgr.enter_capture(0x6, Some(8), Some(true), false);
+
+        let status = mgr.capture_status();
+        assert!(status.active);
+        assert_eq!(status.records, 42, "幂等进入不能重置记录数");
+        assert_eq!(status.started_at_ms, started_at, "不能重置开始时间");
+        assert_eq!(status.channels_override, Some(8), "配置应被更新");
+    }
+
+    #[test]
+    fn leave_capture_resets_active_and_state() {
+        let mgr = test_manager();
+        mgr.enter_capture(0x2, None, Some(true), false);
+        assert_eq!(mgr.status().state, Gh3220State::Capturing);
+
+        mgr.leave_capture();
+
+        assert!(!mgr.capture_status().active);
+        assert_eq!(mgr.status().state, Gh3220State::Ready);
+    }
+
+    /// 未进入采集时 `leave_capture` 不应把状态从其它值改坏
+    #[test]
+    fn leave_capture_without_entering_is_noop() {
+        let mgr = test_manager();
+        assert_eq!(mgr.status().state, Gh3220State::Disconnected);
+
+        mgr.leave_capture();
+
+        assert_eq!(mgr.status().state, Gh3220State::Disconnected);
     }
 }

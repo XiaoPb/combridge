@@ -111,9 +111,13 @@ pub const FACTORY_TEST_ITEMS: [&str; 6] = [
 
 /// 根据门槛配置决定实际执行哪些步骤
 ///
-/// 与 GH3036 的 `should_execute_step` 语义一致：某个测量测项被禁用时跳过其
-/// 测量步骤；若 `ppg_noise` 与 `lpctr` 都禁用，中间那次环境切换也一并跳过
-/// （换了也没用）。
+/// 语义**逐条对齐 GH3036 的 `should_execute_step`**（`gh3036/factory_test.rs`）：
+/// 每个测量步骤只看自己测项的 `enabled`；`EnvironmentSwitch` 与 `Lplctr`
+/// **共用同一个条件** —— 只要 lplctr 启用就切环境，哪怕前面的噪声测项一个都没跑。
+///
+/// 为什么不能「前面没测试就跳过切换」：CTR 测试需要反射面/环境，是物理前提，
+/// 与前面跑了几个测项无关。曾经按「前面有为空才切」实现，导致只开 lplctr 时
+/// 直接读暗环境的反射值 → 误判。
 pub fn plan_steps(is_enabled: impl Fn(&str) -> bool) -> Vec<FactoryStep> {
     let base = is_enabled("base_noise");
     let ppg = is_enabled("ppg_noise");
@@ -133,12 +137,9 @@ pub fn plan_steps(is_enabled: impl Fn(&str) -> bool) -> Vec<FactoryStep> {
     if lpctr {
         steps.push(FactoryStep::Lpctr);
     }
-    // 环境切换：只有在「噪声阶段」与「CTR 阶段」都还有测试要做时才需要
-    let needs_switch = lplctr && (base || ppg || lpctr);
-    if needs_switch {
-        steps.push(FactoryStep::EnvironmentSwitch);
-    }
+    // 与 GH3036 一致：Lplctr 启用就切环境
     if lplctr {
+        steps.push(FactoryStep::EnvironmentSwitch);
         steps.push(FactoryStep::Lplctr);
     }
     steps.push(FactoryStep::Cleanup);
@@ -208,11 +209,16 @@ mod tests {
         assert!(steps.contains(&FactoryStep::Lplctr));
     }
 
+    /// GH3036 的 `should_execute_step` 里 `EnvironmentSwitch` 与 `Lplctr`
+    /// 共用同一条件：只开 lplctr 也要切环境（CTR 需要反射面，是物理前提）。
     #[test]
-    fn no_switch_when_nothing_before_it_runs() {
-        // 只开 lplctr：前面没有噪声/CTR 测试，不需要切换环境
+    fn switch_runs_whenever_lplctr_runs() {
+        // 只开 lplctr：前面没有噪声/CTR 测试，**仍然**要切环境
         let steps = plan_steps(|name| name == "lplctr");
-        assert!(!steps.contains(&FactoryStep::EnvironmentSwitch));
+        assert!(
+            steps.contains(&FactoryStep::EnvironmentSwitch),
+            "只开 lplctr 时也必须切环境，否则会读暗环境的反射值: {steps:?}"
+        );
         assert!(steps.contains(&FactoryStep::Lplctr));
     }
 
@@ -222,6 +228,47 @@ mod tests {
         assert!(!steps.contains(&FactoryStep::EnvironmentSwitch));
         assert!(!steps.contains(&FactoryStep::Lplctr));
         assert!(steps.contains(&FactoryStep::Lpctr));
+    }
+
+    /// 与 GH3036 `should_execute_step` 的逐步对照（防止再次漂移）
+    #[test]
+    fn step_gating_matches_gh3036_semantics() {
+        // 与 gh3036/factory_test.rs::should_execute_step 等价的判定
+        fn gh3036_should_execute(enabled: &[&str], step: FactoryStep) -> bool {
+            match step {
+                FactoryStep::BaseNoise => enabled.contains(&"base_noise"),
+                FactoryStep::PpgNoise => enabled.contains(&"ppg_noise"),
+                FactoryStep::Lpctr => enabled.contains(&"lpctr"),
+                FactoryStep::EnvironmentSwitch | FactoryStep::Lplctr => {
+                    enabled.contains(&"lplctr")
+                }
+                _ => true,
+            }
+        }
+
+        // 穷举 4 个测量测项的开关组合
+        for mask in 0u8..16 {
+            let items = ["base_noise", "ppg_noise", "lpctr", "lplctr"];
+            let enabled: Vec<&str> = (0..4)
+                .filter(|i| mask & (1 << i) != 0)
+                .map(|i| items[i])
+                .collect();
+
+            let steps = plan_steps(|name| enabled.contains(&name));
+            for step in [
+                FactoryStep::BaseNoise,
+                FactoryStep::PpgNoise,
+                FactoryStep::Lpctr,
+                FactoryStep::EnvironmentSwitch,
+                FactoryStep::Lplctr,
+            ] {
+                assert_eq!(
+                    steps.contains(&step),
+                    gh3036_should_execute(&enabled, step),
+                    "组合 {enabled:?} 下 {step:?} 的取舍与 GH3036 不一致"
+                );
+            }
+        }
     }
 
     #[test]

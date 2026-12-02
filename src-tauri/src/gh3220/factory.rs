@@ -44,7 +44,7 @@ use crate::factory::threshold::{
     ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,
 };
 use crate::gh3036::factory_compute::CollectedFrames;
-use crate::gh3036::threshold_config::{FactoryThresholdConfig, TestItemConfig};
+use crate::gh3036::threshold_config::{FactoryThresholdConfig, FailAction, TestItemConfig};
 
 use super::manager::Gh3220Manager;
 use super::types::function_name;
@@ -90,6 +90,17 @@ pub struct Gh3220StepResult {
     pub message: String,
     pub data: Vec<Option<f64>>,
     pub timestamp: u64,
+}
+
+/// 单飞标志的 RAII guard：`run()` 无论怎么退出都会复位
+struct RunGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
 }
 
 /// 一轮产测结果（字段与 GH3036 的 `FactoryTestResult` 一一对应）
@@ -204,6 +215,13 @@ pub struct Gh3220FactoryDriver {
     cancel: AtomicBool,
     /// 环境切换：0 = 等待中，1 = 用户已确认继续
     env_confirmed: AtomicU8,
+    /// 单飞标志：同一时刻只允许一轮产测
+    ///
+    /// 没有它的话，「GUI 里连点两次开始」或「GUI + MCP 同时 start」会让两轮
+    /// `run()` 抢同一个 manager：后一轮的 `cancel.store(false)` 会清掉前一轮的
+    /// 停止请求，两轮各自 `set_factory_frame_sink` 又会互相摘掉对方的采集器，
+    /// 最终结果不可预测且无人察觉。
+    running: AtomicBool,
 }
 
 impl Gh3220FactoryDriver {
@@ -214,7 +232,13 @@ impl Gh3220FactoryDriver {
             result: Mutex::new(None),
             cancel: AtomicBool::new(false),
             env_confirmed: AtomicU8::new(1),
+            running: AtomicBool::new(false),
         }
+    }
+
+    /// 是否有一轮产测正在执行
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
     }
 
     pub fn status(&self) -> Gh3220FactoryProgress {
@@ -314,6 +338,28 @@ impl Gh3220FactoryDriver {
         config: FactoryThresholdConfig,
         config_dir: PathBuf,
     ) -> Gh3220FactoryResult {
+        // 单飞：已有一轮在跑时直接返回失败，不要去抢同一个 manager。
+        // 用 guard 保证任何出口（含 panic）都能把标志复位。
+        if self
+            .running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            let mut busy = Gh3220FactoryResult {
+                project_name: config.project.clone(),
+                timestamp: now_ms(),
+                overall_result: "FAIL".to_string(),
+                error_code: "FACTORY_BUSY".to_string(),
+                ..Gh3220FactoryResult::default()
+            };
+            busy.notes
+                .push("已有一轮产测在执行，本次请求被拒绝（请等待其结束或先中止）".to_string());
+            return busy;
+        }
+        let _guard = RunGuard {
+            flag: &self.running,
+        };
+
         self.cancel.store(false, Ordering::SeqCst);
         self.env_confirmed.store(1, Ordering::SeqCst);
 
@@ -360,22 +406,57 @@ impl Gh3220FactoryDriver {
                         data: Vec::new(),
                         timestamp: now_ms(),
                     });
+                    // 已取消 → Stopped 而不是 Failed
+                    let cancelled = self.cancel.load(Ordering::SeqCst);
+                    result.overall_result = "FAIL".to_string();
                     self.set_state(
-                        Gh3220FactoryStatus::Failed,
+                        if cancelled {
+                            Gh3220FactoryStatus::Stopped
+                        } else {
+                            Gh3220FactoryStatus::Failed
+                        },
                         step.as_str(),
                         progress,
-                        &e,
+                        if cancelled { "已中止" } else { &e },
                     );
-                    result.overall_result = "FAIL".to_string();
                     return self.finish(result);
                 }
             };
 
             let failed = !step_result.success;
+            let failure_message = step_result.message.clone();
             result.steps.push(step_result);
             if failed {
+                let cancelled = self.cancel.load(Ordering::SeqCst);
+                if cancelled {
+                    // 用户中止导致的「步骤未通过」，不算测项失败
+                    result.overall_result = "FAIL".to_string();
+                    self.set_state(
+                        Gh3220FactoryStatus::Stopped,
+                        step.as_str(),
+                        progress,
+                        "已中止",
+                    );
+                    return self.finish(result);
+                }
+
+                // 与 GH3036 一致：尊重 global.fail_action，continue 时记录后继续跑
+                let fail_action = config
+                    .global
+                    .as_ref()
+                    .map(|g| g.fail_action)
+                    .unwrap_or_default();
                 result.error_code = error_code_for(*step).to_string();
                 result.overall_result = "FAIL".to_string();
+                if fail_action == FailAction::Continue {
+                    self.set_state(
+                        Gh3220FactoryStatus::Running,
+                        step.as_str(),
+                        progress,
+                        &format!("测项未通过，按 fail_action=continue 继续：{failure_message}"),
+                    );
+                    continue;
+                }
                 self.set_state(
                     Gh3220FactoryStatus::Failed,
                     step.as_str(),
@@ -614,16 +695,23 @@ impl Gh3220FactoryDriver {
             return Err(format!("{test_name}: start 返回 {status}"));
         }
 
-        // 4) 采集
+        // 4) 采集（只收覆盖功能里的第一个，避免多功能的记录交错）
         let compute = item.and_then(|i| i.compute.as_ref());
         let window_ms = compute
             .and_then(|c| c.timeout_ms)
             .unwrap_or(DEFAULT_WINDOW_MS);
-        let frames = self.collect(test_name, window_ms, func_mask).await;
+        let frames = self
+            .collect(test_name, window_ms, primary_function_id(func_mask))
+            .await;
 
         // 5) STOP（GH3220 真机 STOP 后需复位才能再 START；每步独立 START/STOP）
+        //
+        // STOP 失败必须显式暴露：注释已说明真机 STOP 后需复位才能再 START，
+        // 若这里静默忽略，下一步会在「设备仍在采样」的状态下继续下发
+        // START/LOAD_REG_LIST，后续测项的数字全部不可信，而结果里却看不出异常。
         if let Err(e) = self.manager.stop(func_mask).await {
-            eprintln!("[gh3220 factory] {test_name}: stop 失败（忽略）: {e}");
+            tracing::error!(test = test_name, error = %e, "[gh3220 factory] STOP 失败");
+            return Err(format!("{test_name}: 停止采样失败（后续测项结果不可信）: {e}"));
         }
 
         // 6) 计算
@@ -668,10 +756,19 @@ impl Gh3220FactoryDriver {
     }
 
     /// 采集一个窗口的帧并转成 `CollectedFrames`
-    async fn collect(&self, test_name: &str, window_ms: u64, func_mask: u32) -> CollectedFrames {
-        let _ = func_mask;
-        let sink: crate::gh3220::manager::FactoryFrameSink =
-            Arc::new(Mutex::new(Some(super::factory_frames::FrameCollector::new(None))));
+    ///
+    /// `function_id` 用于**只收某一个功能**的 0x0B 记录：产测会按功能位把多个
+    /// 功能一起 START，若不过滤，各功能的记录会交错进同一个 `CollectedFrames`，
+    /// 通道数与帧连续性判定都会失真。
+    async fn collect(
+        &self,
+        test_name: &str,
+        window_ms: u64,
+        function_id: Option<u8>,
+    ) -> CollectedFrames {
+        let sink: crate::gh3220::manager::FactoryFrameSink = Arc::new(Mutex::new(Some(
+            super::factory_frames::FrameCollector::new(function_id),
+        )));
         self.manager.set_factory_frame_sink(Some(sink.clone()));
 
         let deadline = std::time::Instant::now() + Duration::from_millis(window_ms);
@@ -679,7 +776,7 @@ impl Gh3220FactoryDriver {
             if self.cancel.load(Ordering::SeqCst) {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
         self.manager.set_factory_frame_sink(None);
@@ -687,10 +784,12 @@ impl Gh3220FactoryDriver {
         match collector {
             Some(collector) => {
                 let frames = collector.finish();
-                eprintln!(
-                    "[gh3220 factory] {test_name}: 采集 {} 帧 / {} 通道",
-                    frames.frame_cnts.len(),
-                    frames.channel_count
+                tracing::info!(
+                    test = test_name,
+                    function_id = ?function_id,
+                    frames = frames.frame_cnts.len(),
+                    channels = frames.channel_count,
+                    "[gh3220 factory] 采集结束"
                 );
                 frames
             }
@@ -746,6 +845,17 @@ fn test_item<'a>(config: &'a FactoryThresholdConfig, test: &str) -> Option<&'a T
 /// 上报 0x0B 数据帧；具体测哪个项由 ini 的寄存器配置决定。
 fn coverage_func_mask() -> u32 {
     0x0001 | 0x0002
+}
+
+/// 功能位里最低位的功能号（`0x0002` → `Some(1)`）
+///
+/// 采集时要按功能号过滤记录，否则多功能的帧会交错进同一个 `CollectedFrames`。
+fn primary_function_id(func_mask: u32) -> Option<u8> {
+    if func_mask == 0 {
+        return None;
+    }
+    let index = func_mask.trailing_zeros() as u8;
+    Some(index)
 }
 
 fn function_bit(function_id: u8) -> u32 {

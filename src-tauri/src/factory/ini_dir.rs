@@ -168,13 +168,44 @@ fn contains_word(hay: &str, needle: &str) -> bool {
 }
 
 fn pick_one(test: &str, mut found: Vec<PathBuf>) -> Result<Option<PathBuf>, IniDirError> {
-    found.sort();
-    match found.len() {
+    // 同一 stem 配多个扩展名（base_noise.ini + base_noise.bin）时按 SUPPORTED_EXTS
+    // 声明的优先级取第一个，而不是报歧义 —— 厂商目录里 `.ini`/`.cfg` 并存很常见。
+    found.sort_by_key(|p| {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let rank = SUPPORTED_EXTS
+            .iter()
+            .position(|e| *e == ext)
+            .unwrap_or(SUPPORTED_EXTS.len());
+        (rank, p.clone())
+    });
+    // 去掉同一 stem 的重复（不同扩展名），只保留优先级最高的那个
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for path in found {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let already = unique.iter().any(|existing| {
+            existing
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                == Some(stem.clone())
+        });
+        if !already {
+            unique.push(path);
+        }
+    }
+
+    match unique.len() {
         0 => Ok(None),
-        1 => Ok(found.pop()),
+        1 => Ok(unique.pop()),
         _ => Err(IniDirError::Ambiguous {
             test: test.to_string(),
-            candidates: found
+            candidates: unique
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect(),
@@ -280,6 +311,22 @@ mod tests {
             IniDirError::Ambiguous { candidates, .. } => assert_eq!(candidates.len(), 2),
             other => panic!("应报歧义，实际: {other}"),
         }
+    }
+
+    /// 同一 stem 的多个扩展名按 SUPPORTED_EXTS 优先级取，不报歧义
+    #[test]
+    fn same_stem_prefers_declared_extension_priority() {
+        let dir = TempDir::new("ext-priority");
+        dir.touch("base_noise.cfg");
+        dir.touch("base_noise.ini");
+        dir.touch("base_noise.bin");
+
+        let found = resolve_test_config(dir.path(), "base_noise").unwrap();
+        assert_eq!(
+            found.extension().unwrap(),
+            "ini",
+            "SUPPORTED_EXTS 声明 ini 优先，应取 .ini 而不是报歧义"
+        );
     }
 
     #[test]

@@ -232,7 +232,10 @@ impl GhIniConfig {
                 .collect::<Vec<String>>()
                 .join("\n");
             let declared_len = parse_declared_len(&joined);
-            let regs = extract_register_pairs(&joined);
+            let (regs, parse_warnings) = extract_register_pairs(&joined);
+            for warning in parse_warnings {
+                config.warnings.push(format!("[{name}] {warning}"));
+            }
             if let Some(expected) = declared_len {
                 if expected != regs.len() {
                     config.warnings.push(format!(
@@ -380,7 +383,12 @@ fn parse_declared_len(text: &str) -> Option<usize> {
 /// 注意声明头本身形如 `STGh3x2xReg stGh3x2xRegConfigArr[140] =`（不含花括号），
 /// 但 `01={}` 这种只有花括号的行也要能正确跳过 —— 统一在扫描前把
 /// `名字[...] =` 前缀剥掉，避免把声明残留当成一对。
-fn extract_register_pairs(text: &str) -> Vec<(u16, u16)> {
+/// 提取所有 `{0xADDR, 0xVALUE}` 对，并把畸形条目作为告警返回
+///
+/// 为什么要把「畸形」显式报出来而不是静默跳过：这些寄存器**永远不会被下发**，
+/// 芯片里对应地址保持默认值，而产测数值看起来一切正常。静默丢弃等于让配置
+/// 静默失效，必须让调用方看得见。
+fn extract_register_pairs(text: &str) -> (Vec<(u16, u16)>, Vec<String>) {
     let stripped: String = text
         .lines()
         .map(|line| {
@@ -402,6 +410,7 @@ fn extract_register_pairs(text: &str) -> Vec<(u16, u16)> {
 
     let text = stripped.as_str();
     let mut pairs = Vec::new();
+    let mut warnings = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -409,17 +418,29 @@ fn extract_register_pairs(text: &str) -> Vec<(u16, u16)> {
             i += 1;
             continue;
         }
-        let Some(close) = text[i..].find('}') else { break };
+        let Some(close) = text[i..].find('}') else {
+            warnings.push(format!(
+                "寄存器表存在未闭合的 `{{`（偏移 {i}），其后内容已忽略"
+            ));
+            break;
+        };
         let inner = &text[i + 1..i + close];
         let parts: Vec<&str> = inner.split(',').map(|p| p.trim()).collect();
         if parts.len() == 2 {
-            if let (Some(addr), Some(value)) = (parse_hex_u16(parts[0]), parse_hex_u16(parts[1])) {
-                pairs.push((addr, value));
+            match (parse_hex_u16(parts[0]), parse_hex_u16(parts[1])) {
+                (Some(addr), Some(value)) => pairs.push((addr, value)),
+                _ => warnings.push(format!(
+                    "寄存器条目解析失败已跳过: {{{inner}}}（地址或数值不是合法 16 位十六进制）"
+                )),
             }
+        } else if !inner.trim().is_empty() {
+            warnings.push(format!(
+                "寄存器条目字段数不是 2，已跳过: {{{inner}}}"
+            ));
         }
         i += close + 1;
     }
-    pairs
+    (pairs, warnings)
 }
 
 fn parse_hex_u16(text: &str) -> Option<u16> {
@@ -634,6 +655,36 @@ values="02,c8,00,04,00,1f,00,06,00,05,00,0A,00,0d,00,0E,00,0D,00,C0,35,02,00,C4,
         let err = GhIniConfig::parse(text).unwrap_err();
         assert_eq!(err.line, 2);
         assert_eq!(err.section, "InitInfo");
+    }
+
+    /// 畸形寄存器条目必须留下告警，不能静默丢弃
+    #[test]
+    fn malformed_register_entries_are_reported() {
+        // 缺一半字段、字段数不是 2、地址溢出 16 位
+        let text = "[drvregister-table]\n000=\"STGh3x2xReg x[3] =\"\n001=\"  {0x0004, 0x001F}, {0x0006}, {0x12345, 0x0008}\"\n";
+        let cfg = GhIniConfig::parse(text).unwrap();
+        let table = cfg.table("drvregister-table").expect("table");
+        assert_eq!(table.regs, vec![(0x0004, 0x001F)], "只有合法的保留");
+
+        let joined = cfg.warnings.join("\n");
+        assert!(joined.contains("字段数不是 2"), "应报告字段数异常: {joined}");
+        assert!(
+            joined.contains("地址或数值不是合法 16 位十六进制"),
+            "应报告地址溢出: {joined}"
+        );
+    }
+
+    /// 未闭合的 `{` 不能静默吞掉后面全部内容
+    #[test]
+    fn unclosed_brace_is_reported() {
+        let text = "[drvregister-table]\n000=\"STGh3x2xReg x[1] =\"\n001=\"  {0x0004, 0x001F}\"\n002=\"  {0x0006, 0x0005\"\n";
+        let cfg = GhIniConfig::parse(text).unwrap();
+        let joined = cfg.warnings.join("\n");
+        assert!(joined.contains("未闭合"), "应报告未闭合花括号: {joined}");
+        assert_eq!(
+            cfg.table("drvregister-table").unwrap().regs,
+            vec![(0x0004, 0x001F)]
+        );
     }
 
     #[test]

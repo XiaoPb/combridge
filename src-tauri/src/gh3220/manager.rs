@@ -78,6 +78,12 @@ struct CaptureRuntime {
 /// 产测采集器的共享句柄（计划 G4-S3）
 pub type FactorySink = Arc<Mutex<Option<StepCollector>>>;
 
+/// 产测原始帧接收器（S5）：把 `Gh3220Record` 收集成 `CollectedFrames`，
+/// 供 GH3036 同一套算法（`calculate_app_measurements`）计算。
+///
+/// 与 `FactorySink` 的区别：`FactorySink` 只存统计量，这里要保留逐帧原始数组。
+pub type FactoryFrameSink = Arc<Mutex<Option<super::factory_frames::FrameCollector>>>;
+
 pub struct Gh3220Manager {
     ble_manager: BleManagerRef,
     event_bus: Arc<EventBus>,
@@ -97,6 +103,8 @@ pub struct Gh3220Manager {
     reset_stats: AtomicBool,
     /// 产测采集器（计划 G4-S3）：`flush_batch` 会把记录同时喂给它
     factory_sink: Mutex<Option<FactorySink>>,
+    /// 产测原始帧接收器（S5）
+    factory_frames: Mutex<Option<FactoryFrameSink>>,
     self_weak: Mutex<Option<Weak<Self>>>,
 }
 
@@ -123,6 +131,7 @@ impl Gh3220Manager {
             batch_seq: AtomicU64::new(0),
             reset_stats: AtomicBool::new(false),
             factory_sink: Mutex::new(None),
+            factory_frames: Mutex::new(None),
             self_weak: Mutex::new(None),
         }
     }
@@ -207,6 +216,11 @@ impl Gh3220Manager {
     /// 传 `None` 关闭。产测结束后必须清除，避免记录继续被累积。
     pub fn set_factory_sink(&self, sink: Option<FactorySink>) {
         *self.lock(&self.factory_sink) = sink;
+    }
+
+    /// 设置/清除产测原始帧接收器（S5）
+    pub fn set_factory_frame_sink(&self, sink: Option<FactoryFrameSink>) {
+        *self.lock(&self.factory_frames) = sink;
     }
 
     /// 直接下发一份寄存器表（产测用，计划 G4-S3）。
@@ -913,12 +927,21 @@ impl Gh3220Manager {
         // 产测采集器（计划 G4-S3）：与 CSV/波形并列喂数据，互不影响。
         // 注意不受 capture.active 限制 —— 产测自带采集窗口。
         let factory_sink = self.lock(&self.factory_sink).clone();
+        // 产测原始帧接收器（S5）：与上面并列，保留逐帧数组供 GH3036 同一套算法计算
+        let factory_frames = self.lock(&self.factory_frames).clone();
         for rec in &records {
             if waveform_enabled {
                 self.feed_waveform(rec);
             }
             self.write_csv(rec);
             if let Some(sink) = &factory_sink {
+                if let Ok(mut collector) = sink.lock() {
+                    if let Some(collector) = collector.as_mut() {
+                        collector.feed(rec);
+                    }
+                }
+            }
+            if let Some(sink) = &factory_frames {
                 if let Ok(mut collector) = sink.lock() {
                     if let Some(collector) = collector.as_mut() {
                         collector.feed(rec);

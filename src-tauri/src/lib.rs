@@ -528,6 +528,7 @@ pub fn run() {
             commands::gh3220::gh3220_factory_test_validate_config,
             commands::gh3220::gh3220_factory_test_start,
             commands::gh3220::gh3220_factory_test_stop,
+            commands::gh3220::gh3220_factory_test_continue,
             commands::gh3220::gh3220_factory_test_status,
             commands::gh3220::gh3220_factory_test_get_result,
             commands::gh3220::gh3220_parse_ini,

@@ -1259,14 +1259,14 @@ pub struct Gh3220Response {
 /// `combridge_gh3220_factory_test` 入参（计划 G6-S1）。
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct Gh3220FactoryRequest {
-    /// validate | start | status | result | stop
+    /// validate | start | continue | status | result | stop
     pub action: String,
-    /// 测项配置 YAML 路径（validate / start 必填）
+    /// 卡控配置 YAML 路径（validate / start 必填）
     #[serde(default)]
     pub config_path: Option<String>,
-    /// 芯片配置 ini 路径（可选）
+    /// 测试配置目录，存放各测项的 ini（validate / start 必填）
     #[serde(default)]
-    pub ini_path: Option<String>,
+    pub config_dir: Option<String>,
     /// start 最长等待秒数（默认 180，范围 5..600；超时返回 running 可续等）
     #[serde(default)]
     pub max_wait_s: Option<u64>,
@@ -3138,12 +3138,16 @@ GH3220 是单会话：GUI 已连接时 connect 会失败，先让 GUI 断开。�
 
     #[tool(
         name = "combridge_gh3220_factory_test",
-        description = "GH3220 产测。action=validate 校验测项 YAML + 芯片 ini（只读）；\
-action=result 取最近一次结果（只读）；action=status 取运行进度（只读）；\
-action=start 执行一轮产测（内部完成 配置下发→WORK_MODE→START→逐测项采集判定→STOP→写结果 CSV），\
-max_wait_s 内未结束则返回 status=running 与 job_id，用 action=status 续等；\
-action=stop 请求中止（当前测项结束后停止）。start/stop 属于写操作，标准档需要用户确认。\
-GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计；CHIP UID 暂不支持（预留为空）。",
+        description = "GH3220 产测（内容与格式对齐 GH3036）。步骤固定为 \
+Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→EnvironmentSwitch→Lplctr→Cleanup。\
+action=validate 校验卡控 YAML + 各测项 ini 是否齐备（只读）；\
+action=result/status 取结果与进度（只读）；\
+action=start 执行一轮（内部完成 逐测项下发 ini→WORK_MODE→START→采集→STOP，最后写结果 CSV），\
+需要 config_path（卡控 YAML）与 config_dir（存放 4 份测项 ini 的目录）；\
+max_wait_s 内未结束返回 status=running 与 job_id，用 action=status 续等；\
+流程停在环境切换（PPG Noise → LPCTR 之间）时返回 status=waiting_for_environment_switch，\
+人工换测试环境后调 action=continue；action=stop 中止。start/continue/stop 需要用户确认。\
+注意：测试模式命令与 mcu 计算模式尚未实现（以重下发 ini / app 计算替代），CHIP UID 预留为空。",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -3161,7 +3165,7 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
             .clone()
             .unwrap_or_else(|| "mcp-client".to_string());
 
-        if matches!(action.as_str(), "start" | "stop") {
+        if matches!(action.as_str(), "start" | "continue" | "stop") {
             self.confirm_if_needed(
                 &peer,
                 "combridge_gh3220_factory_test",
@@ -3182,12 +3186,13 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
 
         match action.as_str() {
             "validate" => {
-                let config_path = req.config_path.clone().ok_or_else(|| {
-                    tool_err("INVALID_ARGUMENT", "validate 需要 config_path")
-                })?;
-                let report = crate::gh3220::Gh3220FactoryDriver::validate_files(
-                    &config_path,
-                    req.ini_path.as_deref(),
+                let config_path = req
+                    .config_path
+                    .clone()
+                    .ok_or_else(|| tool_err("INVALID_ARGUMENT", "validate 需要 config_path"))?;
+                let report = crate::gh3220::Gh3220FactoryDriver::validate(
+                    std::path::Path::new(&config_path),
+                    req.config_dir.as_deref().map(std::path::Path::new),
                 );
                 resp.valid = Some(report.errors.is_empty());
                 resp.validation = Some(report);
@@ -3200,23 +3205,36 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
             "result" => {
                 resp.result = self.ctx.gh3220_factory.result();
             }
+            "continue" => {
+                self.ctx.gh3220_factory.confirm_environment_switch();
+                resp.status = Some(self.ctx.gh3220_factory.status().status);
+            }
             "start" => {
                 let config_path = req
                     .config_path
                     .clone()
                     .ok_or_else(|| tool_err("INVALID_ARGUMENT", "start 需要 config_path"))?;
+                let config_dir = req.config_dir.clone().ok_or_else(|| {
+                    tool_err(
+                        "INVALID_ARGUMENT",
+                        "start 需要 config_dir（存放各测项 ini 的目录）",
+                    )
+                })?;
+
                 let text = std::fs::read_to_string(&config_path)
                     .map_err(|e| tool_err("CONFIG_INVALID", format!("读取配置失败: {e}")))?;
-                let mut config = crate::gh3220::Gh3220FactoryConfig::from_yaml(&text)
-                    .map_err(|e| tool_err("CONFIG_INVALID", e))?;
-                if let Some(ini) = req.ini_path.clone() {
-                    config.device_setup.ini = Some(ini);
-                }
-                let errors = config.validate();
-                if !errors.is_empty() {
+                let config =
+                    crate::gh3036::threshold_config::FactoryThresholdConfig::from_yaml(&text)
+                        .map_err(|e| tool_err("CONFIG_INVALID", e))?;
+
+                let report = crate::gh3220::Gh3220FactoryDriver::validate(
+                    std::path::Path::new(&config_path),
+                    Some(std::path::Path::new(&config_dir)),
+                );
+                if !report.errors.is_empty() {
                     return Err(tool_err_full(
                         "CONFIG_INVALID",
-                        format!("产测配置校验失败: {}", errors.join("；")),
+                        format!("产测配置校验失败: {}", report.errors.join("；")),
                         Some("用 action=validate 查看缺口"),
                         false,
                     ));
@@ -3226,7 +3244,7 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
                 let driver = self.ctx.gh3220_factory.clone();
                 let waiter = tokio::time::timeout(
                     std::time::Duration::from_secs(max_wait_s),
-                    driver.run(config),
+                    driver.run(config, std::path::PathBuf::from(config_dir)),
                 )
                 .await;
 
@@ -3238,10 +3256,7 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
                     Err(_) => {
                         // 超时不中止：返回 running，让调用方用 action=status 续等
                         let progress = self.ctx.gh3220_factory.status();
-                        resp.job_id = Some(format!(
-                            "gh3220-factory-{}-{}",
-                            progress.current, progress.index
-                        ));
+                        resp.job_id = Some(format!("gh3220-factory-{}", progress.current_step));
                         resp.status = Some(progress.status);
                         resp.progress = Some(progress);
                     }
@@ -3254,7 +3269,9 @@ GH3220 没有 GH3036 的硬件噪声模式，噪声类测项在宿主侧统计�
             other => {
                 return Err(tool_err(
                     "INVALID_ARGUMENT",
-                    format!("未知 action: {other}（支持 validate|start|status|result|stop）"),
+                    format!(
+                        "未知 action: {other}（支持 validate|start|continue|status|result|stop）"
+                    ),
                 ))
             }
         }

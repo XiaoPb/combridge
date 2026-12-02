@@ -1,145 +1,145 @@
 # GH3220 产测卡控配置
 #
-# 说明（详见 `docs/superpowers/plans/2026-12-02-gh3220-factory/`）：
-# 1. 本文件只描述「测项 + 阈值」，不包含芯片寄存器配置。
-# 2. 芯片配置由厂商「功能配置工具」导出为 `.ini`，在 `deviceSetup.ini` 里指定；
-#    ini 同时含产品识别信息与 [*register-table]（经 0xA1 LOAD_REG_LIST 下发）。
-#    厂商 ini 通常带产品/传感器标识，**不要提交进仓库**。
-# 3. 阈值里的数值是**占位值**（标 `TODO(spec)`），请由硬件/算法同事按规格填写。
+# 格式与 `factory_config_GH3036.yaml` 完全一致（同一套字段、同一套语义）。
+# 芯片配置不在这里：每个测项对应的芯片配置由「功能配置工具」导出的 ini 提供，
+# 放在产测页选择的「测试配置目录」里，文件名按测项名匹配：
 #
-# 测项类型（type）：
-#   device_info      设备信息自检（版本非空 + 链路正常）
-#   opened_func      功能位自检（期望的功能已开启）
-#   algo_direct      读 ALGO_RESULT[index]（算法值，如心率/血氧/HRV）
-#   raw_statistic    raw[] 逐通道统计（宿主侧计算，替代 GH3036 的硬件噪声模式）
-#   agc_statistic    AGC 调光电流（mA，来自 punFrameAgcInfo 的 Drv0/Drv1）
-#   agc_gain_check   AGC 增益档与跳档次数（TIA 增益电阻 kΩ 查表）
-#   field_statistic  CAP / TEMP 统计
-#   reg_probe        寄存器回读校验
-#   package_test     0x05 包测试
+#   测试配置目录/
+#   ├── Base_Noise_TEST1_100Hz_1212.ini    → base_noise
+#   ├── PPG_Noise_TEST1_100Hz_1212.ini     → ppg_noise
+#   ├── LPCTR_TEST1_100Hz_1212.ini         → lpctr
+#   └── LPLCTR_TEST1_100Hz_1212.ini        → lplctr
+#
+# 匹配规则：精确名 → 归一化整词（忽略大小写与下划线）→ 别名。
+# `lpctr` 不会误命中 `LPLCTR_*.ini`。厂商 ini 含产品识别信息，**不要提交进仓库**。
+#
+# ⚠️ 阈值目前是**占位值**（标 TODO(spec)），请由硬件/算法同事按规格替换后再上线。
+#
+# 执行流程（与 GH3036 一致）：
+#   Prepare → ChipInit → Uuid → BaseNoise → PpgNoise → Lpctr
+#   → EnvironmentSwitch(等待人工换环境) → Lplctr → Cleanup
 
 project: "GH3220"
+version: "1.0"
 chip: gh3220
+description: "GH3220 产测卡控配置"
 
-# stop：任一测项失败立即中止；continue：跑完全部测项再汇总
-failAction: stop
-
-deviceSetup:
-  # 厂商功能配置工具导出的 ini（绝对路径或相对 exe 目录）
-  ini: null
-  # 缺省 = 所有 [*register-table] 节
-  iniSections: null
-  # WORK_MODE：2 = MCU 在线（START 的前置条件）
-  workMode: 2
-  # 在 WORK_MODE 之前执行（wakeup 会清 WORK_MODE，故必须最先）
-  chipActions: []
+global:
+  default_operator: "lt"
+  fail_action: "stop"
 
 tests:
-  # ─────────────────────────────── 设备自检 ───────────────────────────────
-  chip_info:
-    type: device_info
-    description: "固件/协议/芯片版本可读且链路正常"
+  # ───────────────────────────── 芯片初始化 ─────────────────────────────
+  chip_init:
+    enabled: true
+    mode: 1
+    channels: 1
+    unit: status
+    description: "读取固件/协议/芯片版本并确认链路正常"
+    global_threshold:
+      operator: eq
+      value: 1
 
-  opened_func:
-    type: opened_func
-    description: "目标功能已在设备侧开启"
-    # HR 功能位（0x0002）；也可用 globalThreshold.value 指定
-    functionId: 1
+  # ─────────────────────────────── CHIP UID ───────────────────────────────
+  # 决策 E4：GH3220 暂不支持读取 UID。测项与结果 CSV 列都保留，值留空，
+  # **不参与 PASS/FAIL**，后续实现读取后直接填值即可。
+  chip_uid:
+    enabled: true
+    mode: 2
+    description: "预留：GH3220 暂无 UID 读取手段，不参与判定"
 
-  # ─────────────────────────────── 算法值 ───────────────────────────────
-  hr_accuracy:
-    type: algo_direct
-    description: "心率值在生理范围"
-    functionId: 1
-    index: 0                       # ALGO_RESULT0 = HBA 心率值
-    windowMs: 15000
-    minSamples: 5
-    unit: bpm
-    globalThreshold:
-      operator: range
-      range: [45, 120]             # TODO(spec)
-
-  hr_confidence:
-    type: algo_direct
-    description: "心率置信度不低于 60"
-    functionId: 1
-    index: 1
-    windowMs: 15000
-    minSamples: 5
-    globalThreshold:
-      operator: ge
-      value: 60                    # TODO(spec)
-
-  # ───────────────────────── 宿主侧 raw 统计 ─────────────────────────
-  raw_noise:
-    type: raw_statistic
-    description: "原始通道噪声（峰峰值一半）"
-    functionId: 1
-    statistic: p2p_mean
-    windowMs: 10000
-    skipMs: 1000                   # 丢弃调光收敛前的瞬态
-    minSamples: 100
-    unit: LSB
-    globalThreshold:
-      operator: lt
-      value: 5000                  # TODO(spec)
-    channelRules:
+  # ────────────────────────────── 基底噪声 ──────────────────────────────
+  base_noise:
+    enabled: true
+    mode: 4
+    channels: 4
+    description: "底噪测试（对应 Base_Noise_*.ini）"
+    unit: "uV"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+      timeout_ms: 10000
+    global_threshold:
+      operator: "lt"
+      value: 100                    # TODO(spec)
+      description: "所有通道底噪应小于100 uV"
+    channel_rules:
       - channels: [0, 1]
-        operator: lt
-        value: 3000                # TODO(spec)
+        operator: "lt"
+        value: 50                   # TODO(spec)
+        description: "通道0-1底噪应小于50 uV"
 
-  # ─────────────────────── AGC 调光（punFrameAgcInfo）───────────────────────
-  led_current:
-    type: agc_statistic
-    description: "出光电流在规格内"
-    functionId: 1
-    field: drv_sum_ma              # drv0_ma / drv1_ma / drv_sum_ma
-    statistic: mean
-    windowMs: 5000
-    minSamples: 20
-    unit: mA
-    globalThreshold:
-      operator: range
-      range: [5.0, 40.0]           # TODO(spec)
+  # ────────────────────────────── PPG 噪声 ──────────────────────────────
+  ppg_noise:
+    enabled: true
+    mode: 8
+    channels: 8
+    description: "PPG噪声测试（对应 PPG_Noise_*.ini）"
+    unit: "uV"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+      timeout_ms: 10000
+    global_threshold:
+      operator: "lt"
+      value: 200                    # TODO(spec)
+      description: "所有通道PPG噪声应小于200 uV"
+    channel_rules:
+      - channels: [0, 1, 2]
+        operator: "lt"
+        value: 150                  # TODO(spec)
+        description: "通道0-2 PPG噪声应小于150 uV"
 
-  tia_gain_stable:
-    type: agc_gain_check
-    description: "TIA 增益档在预期范围内且不频繁跳档"
-    functionId: 1
-    windowMs: 5000
-    minSamples: 20
-    expectGain: [6, 7, 8]          # 对应 500 / 750 / 1000 kΩ
-    maxSwitch: 2                   # TODO(spec)
+  # ──────────────────────────────── LPCTR ────────────────────────────────
+  lpctr:
+    enabled: true
+    mode: 16
+    channels: 32
+    description: "LPCTR测试（对应 LPCTR_*.ini）"
+    unit: "nA/mA"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      timeout_ms: 10000
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 1000]              # TODO(spec)
+      description: "所有通道LPCTR应在0-1000范围"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4]
+        operator: "range"
+        range: [100, 800]           # TODO(spec)
+        description: "通道0-4 LPCTR应在100-800范围"
 
-  # ───────────────────────── CAP / TEMP ─────────────────────────
-  cap_drift:
-    type: field_statistic
-    enabled: false                 # 需要 CAP 上报（data_type bit5）时再打开
-    description: "电容读数漂移"
-    functionId: 1
-    sourceField: cap
-    statistic: mean
-    windowMs: 5000
-    minSamples: 20
-    globalThreshold:
-      operator: range
-      range: [1000, 3000]          # TODO(spec)
-
-  # ───────────────────────── 寄存器回读 ─────────────────────────
-  reg_check:
-    type: reg_probe
-    enabled: false                 # 需按实际芯片寄存器表填写
-    description: "关键寄存器回读一致"
-    reads:
-      - addr: 0x1000
-        expected: 0x0000
-      - addr: 0x1002
-        mask: 0xFFFF
-        expected: 0x3197
-
-  # ───────────────────────── 通信包测试 ─────────────────────────
-  package_loopback:
-    type: package_test
-    enabled: false
-    description: "0x05 包测试回包校验"
-    payloadHex: "AA11A001"
+  # ──────────────────────────────── LPLCTR ────────────────────────────────
+  lplctr:
+    enabled: true
+    mode: 32
+    channels: 32
+    description: "LPLCTR测试（对应 LPLCTR_*.ini）"
+    unit: "nA/mA"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      timeout_ms: 10000
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 2000]              # TODO(spec)
+      description: "所有通道LPLCTR应在0-2000范围"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        operator: "range"
+        range: [100, 1500]          # TODO(spec)
+        description: "通道0-9 LPLCTR应在100-1500范围"

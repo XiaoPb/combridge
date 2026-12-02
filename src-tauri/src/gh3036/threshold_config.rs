@@ -2,123 +2,16 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tracing::{error, info, warn};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ThresholdOperator {
-    #[default]
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-    Range,
-    /// 仅要求读到有效值，不比对数值大小。
-    /// 用于量纲尚未标定或测试环境受限的测试项（如 MCU 模式下的 LPCTR），
-    /// 待标定完成后应改回 `range` 恢复严格卡控。
-    Present,
-}
+/// 阈值算子（S5：统一到 `crate::factory::threshold`，两芯片共享同一类型）
+pub use crate::factory::threshold::ThresholdOperator;
 
-impl ThresholdOperator {
-    pub fn display_symbol(&self) -> &'static str {
-        match self {
-            Self::Lt => "<",
-            Self::Le => "≤",
-            Self::Gt => ">",
-            Self::Ge => "≥",
-            Self::Eq => "=",
-            Self::Ne => "≠",
-            Self::Range => "∈",
-            Self::Present => "present",
-        }
-    }
+/// 阈值配置（S5：统一到 `crate::factory::threshold`，两芯片共享同一类型）
+///
+/// 这里保留 `pub use` 是为了既有引用路径与序列化行为不变。
+pub use crate::factory::threshold::ThresholdConfig;
 
-    pub fn evaluate(&self, value: f64, threshold: &ThresholdConfig) -> bool {
-        match self {
-            Self::Lt => threshold.value.is_some_and(|t| value < t),
-            Self::Le => threshold.value.is_some_and(|t| value <= t),
-            Self::Gt => threshold.value.is_some_and(|t| value > t),
-            Self::Ge => threshold.value.is_some_and(|t| value >= t),
-            Self::Eq => threshold.value == Some(value),
-            Self::Ne => threshold.value.is_some_and(|t| value != t),
-            Self::Range => threshold
-                .range
-                .is_some_and(|r| value >= r[0] && value <= r[1]),
-            // 调用方用 `value.is_some_and(...)` 兜底，缺测仍判失败，
-            // 这里只需放行任何已读到的数值。
-            Self::Present => true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ThresholdConfig {
-    pub operator: ThresholdOperator,
-    pub value: Option<f64>,
-    pub range: Option<[f64; 2]>,
-    pub description: Option<String>,
-}
-
-impl ThresholdConfig {
-    pub fn to_display_text(&self, unit: &str) -> String {
-        match self.operator {
-            ThresholdOperator::Present => "requires a reading".to_string(),
-            ThresholdOperator::Range => {
-                if let Some(range) = self.range {
-                    format!("{} ≤ value ≤ {} {}", range[0], range[1], unit)
-                } else {
-                    String::new()
-                }
-            }
-            _ => {
-                if let Some(v) = self.value {
-                    format!("value {} {} {}", self.operator.display_symbol(), v, unit)
-                } else {
-                    String::new()
-                }
-            }
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        match self.operator {
-            // Present 不使用 value/range，无需额外字段。
-            ThresholdOperator::Present => {}
-            ThresholdOperator::Range => {
-                if self.range.is_none() {
-                    return Err("Range operator requires range field".to_string());
-                }
-                if let Some(r) = self.range {
-                    if r[0] > r[1] {
-                        return Err(format!("Invalid range: min({}) > max({})", r[0], r[1]));
-                    }
-                }
-            }
-            _ => {
-                if self.value.is_none() {
-                    return Err(format!("{:?} operator requires value field", self.operator));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChannelRule {
-    pub channels: Vec<usize>,
-    #[serde(flatten)]
-    pub threshold: ThresholdConfig,
-}
-
-impl ChannelRule {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.channels.is_empty() {
-            return Err("channels list cannot be empty".to_string());
-        }
-        self.threshold.validate()
-    }
-}
+/// 通道规则（S5：统一到 `crate::factory::threshold`）
+pub use crate::factory::threshold::ChannelRule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TestItemConfig {

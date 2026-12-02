@@ -80,7 +80,7 @@ fn real_ini_parses_and_cross_checks() {
     assert!(errors.is_empty(), "交叉校验未通过: {errors:?}");
 
     let regs = cfg
-        .to_reg_list(&[combridge_rust_lib::factory::ini::IniRegSource::RegisterTables])
+        .to_reg_list()
         .expect("应能生成寄存器下发列表");
     assert!(!regs.is_empty());
     assert_eq!(
@@ -128,7 +128,7 @@ fn real_config_dir_resolves_all_four_tests() {
         );
 
         let regs = cfg
-            .to_reg_list(&[combridge_rust_lib::factory::ini::IniRegSource::RegisterTables])
+            .to_reg_list()
             .expect("应有可下发寄存器");
         assert_eq!(
             regs.len(),
@@ -184,7 +184,7 @@ fn four_configs_differ_in_expected_registers() {
         let text = std::fs::read_to_string(&path).expect("read");
         GhIniConfig::parse(&text)
             .expect("parse")
-            .to_reg_list(&[combridge_rust_lib::factory::ini::IniRegSource::RegisterTables])
+            .to_reg_list()
             .expect("reg list")
     };
 

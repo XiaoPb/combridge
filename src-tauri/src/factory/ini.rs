@@ -262,10 +262,13 @@ impl GhIniConfig {
 
     /// 生成下发给 `0xA1 LOAD_REG_LIST` 的 `(addr, value)` 序列。
     ///
-    /// **只接受 `*register-table` 节**：真实样本里两种来源数量对不上
+    /// **只从 `*register-table` 节取**：真实样本里两种来源数量对不上
     /// （table 140 条 vs driver-config 解码 319 条），紧凑编码的语义尚未确定，
-    /// 用它下发会把错误值写进芯片。`prefer` 里的其它来源在本阶段一律跳过。
-    pub fn to_reg_list(&self, _prefer: &[IniRegSource]) -> Result<Vec<(u16, u16)>, String> {
+    /// 用它下发会把错误值写进芯片。
+    ///
+    /// 早先这里有 `prefer: &[IniRegSource]` 参数，但实现从未读过它 ——
+    /// 既然只允许 table，参数就是误导，直接去掉。
+    pub fn to_reg_list(&self) -> Result<Vec<(u16, u16)>, String> {
         let mut all: Vec<(u16, u16)> = Vec::new();
         for table in &self.tables {
             all.extend_from_slice(&table.regs);
@@ -698,7 +701,7 @@ values="02,c8,00,04,00,1f,00,06,00,05,00,0A,00,0d,00,0E,00,0D,00,C0,35,02,00,C4,
     fn to_reg_list_uses_only_register_tables() {
         let cfg = GhIniConfig::parse(SAMPLE).unwrap();
         let regs = cfg
-            .to_reg_list(&[IniRegSource::RegisterTables])
+            .to_reg_list()
             .expect("reg list");
         assert_eq!(regs.len(), 6, "两个 table 合计 4 + 2 条");
 
@@ -709,13 +712,13 @@ values="02,c8,00,04,00,1f,00,06,00,05,00,0A,00,0d,00,0E,00,0D,00,C0,35,02,00,C4,
         };
         assert!(
             only_compact
-                .to_reg_list(&[IniRegSource::VirtualRegister, IniRegSource::DriverConfig])
+                .to_reg_list()
                 .is_err(),
             "没有 table 节时必须报错，不能拿紧凑解码结果下发"
         );
 
         let empty = GhIniConfig::default();
-        assert!(empty.to_reg_list(&[IniRegSource::RegisterTables]).is_err());
+        assert!(empty.to_reg_list().is_err());
     }
 
     #[test]

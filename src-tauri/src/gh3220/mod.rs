@@ -5,13 +5,11 @@
 //! - `session`：命令串行化与响应关联
 //! - `manager`：生命周期、解码、事件 ACK、采集与 CSV
 //! - `csv_writer`：按功能分文件的 CSV 落盘
-//! - `factory_collector`：产测窗口采集与统计（G4-S2，保留供非产测统计使用）
 //! - `factory_frames`：产测原始帧采集，喂给 GH3036 同一套算法（S5）
 //! - `factory`：产测驱动，步骤与结果格式对齐 GH3036（S5）
 
 pub mod csv_writer;
 pub mod factory;
-pub mod factory_collector;
 pub mod factory_frames;
 pub mod link;
 pub mod manager;
@@ -22,7 +20,6 @@ pub use factory::{
     Gh3220FactoryDriver, Gh3220FactoryProgress, Gh3220FactoryResult, Gh3220FactoryStatus,
     Gh3220StepResult, Gh3220ValidateReport,
 };
-pub use factory_collector::{CollectOutcome, CollectSource, CollectSpec, Statistic, StepCollector};
 pub use factory_frames::FrameCollector;
 pub use manager::Gh3220Manager;
 pub use types::{

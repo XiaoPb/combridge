@@ -527,15 +527,21 @@ impl Gh3220FactoryDriver {
             return self.run_environment_switch().await;
         }
         match step {
-            FactoryStep::Prepare | FactoryStep::Cleanup | FactoryStep::Completed => {
-                Ok(Gh3220StepResult {
-                    step: step.as_str().to_string(),
-                    success: true,
-                    message: format!("{:?} 完成", step),
-                    data: Vec::new(),
-                    timestamp: now_ms(),
-                })
-            }
+            FactoryStep::Prepare => Ok(Gh3220StepResult {
+                step: step.as_str().to_string(),
+                success: true,
+                message: "准备完成".to_string(),
+                data: Vec::new(),
+                timestamp: now_ms(),
+            }),
+            FactoryStep::Cleanup => self.run_cleanup().await,
+            FactoryStep::Completed => Ok(Gh3220StepResult {
+                step: step.as_str().to_string(),
+                success: true,
+                message: "产测完成".to_string(),
+                data: Vec::new(),
+                timestamp: now_ms(),
+            }),
             FactoryStep::ChipInit => self.run_chip_init(result).await,
             FactoryStep::Uuid => self.run_chip_uid(result).await,
             other => {
@@ -546,6 +552,38 @@ impl Gh3220FactoryDriver {
                     .await
             }
         }
+    }
+
+    /// `cleanup`：确保芯片退出采样并复位
+    ///
+    /// GH3220 真机 STOP 后通常需要复位才能再次 START（见 `run_measurement` 的注释）。
+    /// 一轮产测结束时若不复位，下一轮第一个测项的 START 可能被设备拒绝，
+    /// 用户看到的是「第一项就失败」这种难以归因的现象。
+    ///
+    /// 失败只记 notes 不判失败：清理是尽力而为，此时结果已经产生，
+    /// 把整轮判 FAIL 反而掩盖了真实测项的结论。
+    async fn run_cleanup(&self) -> Result<Gh3220StepResult, String> {
+        let mut notes: Vec<String> = Vec::new();
+
+        // 尽力 STOP（功能位未知时用覆盖位，多停一次无害）
+        if let Err(e) = self.manager.stop(coverage_func_mask()).await {
+            notes.push(format!("清理时 STOP 失败: {e}"));
+        }
+
+        // 复位芯片，让下一轮可以重新 START
+        match self.manager.chip_ctrl("soft-reset").await {
+            Ok(0) => notes.push("已复位芯片".to_string()),
+            Ok(status) => notes.push(format!("复位芯片返回状态 {status}")),
+            Err(e) => notes.push(format!("复位芯片失败: {e}")),
+        }
+
+        Ok(Gh3220StepResult {
+            step: "cleanup".to_string(),
+            success: true,
+            message: notes.join("；"),
+            data: Vec::new(),
+            timestamp: now_ms(),
+        })
     }
 
     /// `chip_init`：读设备信息 + 版本 + 已开启功能
@@ -678,7 +716,7 @@ impl Gh3220FactoryDriver {
         }
 
         let regs = ini
-            .to_reg_list(&[crate::factory::ini::IniRegSource::RegisterTables])
+            .to_reg_list()
             .map_err(|e| format!("{test_name}: {e}"))?;
 
         // 2) 下发寄存器列表（E1 占位：以重下发 ini 替代测试模式命令）

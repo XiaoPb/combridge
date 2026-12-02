@@ -3,6 +3,7 @@
 //! 只做字节 <-> 结构体，不做任何 I/O。
 //! 协议规范见 `docs/gh3220_uprotocol_reference.md`。
 
+pub mod agc;
 pub mod cmd;
 pub mod crc8;
 pub mod data;
@@ -10,6 +11,7 @@ pub mod error;
 pub mod event;
 pub mod frame;
 
+pub use agc::{AgcInfo, DRV_FULL_SCALE_MA};
 pub use data::{DataDecoder, PacketHeader, Record};
 pub use error::{DataError, FrameError};
 pub use frame::{Frame, FrameDecoder, MAX_PAYLOAD};

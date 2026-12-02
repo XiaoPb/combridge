@@ -603,6 +603,50 @@ impl Gh3220Manager {
         self.session()?.send(&frame).await
     }
 
+    /// 单向发送：只发不等待响应
+    ///
+    /// 用于固件**不回包**的命令。最典型的是 MPT 的 `WORK_MODE`(0x10)：
+    /// 固件 `gh3220_protocol_user.c` 的该分支直接 `return true` 不回复，
+    /// 用 `request` 会每次都白等一个命令超时。
+    pub async fn send_only(&self, cmd: u8, payload: Vec<u8>) -> Result<(), Gh3220Error> {
+        let frame = Frame::new(cmd, payload);
+        self.session()?.send(&frame).await
+    }
+
+    /// 非阻塞的单向发送（同步上下文用，如 `Drop`）
+    ///
+    /// 只在当前有 tokio 运行时时才真正投递；否则只记一条告警 ——
+    /// 宁可不发，也不能在 Drop 里 panic。
+    pub fn send_only_now(&self, cmd: u8, payload: Vec<u8>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(
+                cmd,
+                "[gh3220] 无 tokio 运行时，跳过单向发送（可能是 Drop 期间）"
+            );
+            return;
+        };
+        let Ok(session) = self.session() else {
+            tracing::warn!(cmd, "[gh3220] 未连接，跳过单向发送");
+            return;
+        };
+        handle.spawn(async move {
+            let frame = Frame::new(cmd, payload);
+            if let Err(e) = session.send(&frame).await {
+                tracing::warn!(cmd, error = %e, "[gh3220] 单向发送失败");
+            }
+        });
+    }
+
+    /// MPT 命令：发送并返回原始响应 payload
+    ///
+    /// 与 [`Self::request_code`] 的区别：MPT 的回包不是单个状态字节，
+    /// 需要把整段 payload 交给各自的解析器。
+    pub async fn mpt_request(&self, cmd: u8, payload: Vec<u8>) -> Result<Vec<u8>, Gh3220Error> {
+        let session = self.session()?;
+        let resp = session.request(cmd, payload).await?;
+        Ok(resp.payload)
+    }
+
     /// 单读某一类版本（计划 G2-S2）。
     ///
     /// 版本页的「单项刷新」用它，避免为了读一项而重复 `device_info()` 的

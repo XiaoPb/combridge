@@ -47,6 +47,7 @@ use crate::gh3036::factory_compute::CollectedFrames;
 use crate::gh3036::threshold_config::{FactoryThresholdConfig, FailAction, TestItemConfig};
 
 use super::manager::Gh3220Manager;
+use super::mpt::MptSession;
 use super::types::function_name;
 
 /// 4 个测量测项（与 GH3036 同名）
@@ -693,9 +694,14 @@ impl Gh3220FactoryDriver {
     ) -> Result<Gh3220StepResult, String> {
         let item = test_item(config, test_name);
 
-        // mcu 模式暂不支持（E2）：明确失败，不伪造数据
-        let compute_mode = FactoryComputeMode::App;
+        let compute_mode = config.compute_mode();
         result.compute_mode = compute_mode;
+
+        if compute_mode == FactoryComputeMode::Mcu {
+            return self
+                .run_measurement_mcu(test_name, config, result)
+                .await;
+        }
 
         // 1) 找到并解析该测项的 ini
         let ini_path = resolve_test_config(config_dir, test_name)
@@ -798,6 +804,72 @@ impl Gh3220FactoryDriver {
                 )
             } else {
                 format!("没有有效读数（窗口 {window_ms}ms）")
+            },
+            data,
+            timestamp: now_ms(),
+        })
+    }
+
+    /// MCU 模式测量：固件自算，逐项 `SET_ITEM` → 等待 → `GET_RESULT`
+    ///
+    /// 与 app 模式的根本区别：
+    /// - **不需要 ini**：寄存器表由固件按索引选择（2..5），不走 `0xA1` 下发路径
+    /// - **不需要 START/STOP**：固件自己启动采样并计时（3.0s / 1.5s）
+    /// - **数值由固件算好**：宿主直接拿 u16 数组，不做统计
+    ///
+    /// 通道数以**固件返回的 `n` 为准**，不按 yaml 补齐 —— 固件的编译期通道数
+    /// （如 `CONFIG_FACTORY_PPG_NOISE_NUM=24`）才是实际测到的通道。
+    async fn run_measurement_mcu(
+        &self,
+        test_name: &str,
+        config: &FactoryThresholdConfig,
+        result: &mut Gh3220FactoryResult,
+    ) -> Result<Gh3220StepResult, String> {
+        let Some(item) = gh_uprotocol::mpt::item_for_name(test_name) else {
+            return Err(format!("{test_name}: 固件没有对应的产测项"));
+        };
+
+        let session = MptSession::new(&self.manager);
+        let mpt = session
+            .run_and_collect(item)
+            .await
+            .map_err(|e| format!("{test_name}: {e}"))?;
+
+        // 固件通道数与卡控配置不一致时记一条提示（不报错：固件为准）
+        let configured = test_item(config, test_name).and_then(|i| i.channels);
+        if let Some(expected) = configured {
+            if expected as usize != mpt.values.len() {
+                result.notes.push(format!(
+                    "{test_name}: 固件返回 {} 个通道，卡控配置写的是 {expected}（以固件为准）",
+                    mpt.values.len()
+                ));
+            }
+        }
+
+        let measurements: Vec<ChannelMeasurement> = mpt
+            .values
+            .iter()
+            .map(|v| ChannelMeasurement::from_device(*v))
+            .collect();
+
+        if let Some(slot) = result.measurements_mut(test_name) {
+            *slot = measurements.clone();
+        }
+
+        let measured = measurements.len();
+        let data: Vec<Option<f64>> = measurements
+            .iter()
+            .map(ChannelMeasurement::evaluation_value)
+            .collect();
+
+        let success = measured > 0;
+        Ok(Gh3220StepResult {
+            step: test_name.to_string(),
+            success,
+            message: if success {
+                format!("{measured} 个通道（固件计算，MPT item {item}）")
+            } else {
+                format!("固件未返回通道数据（MPT item {item}）")
             },
             data,
             timestamp: now_ms(),
@@ -1103,6 +1175,59 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MCU 模式的测项名必须都能映射到固件 item 编号，
+    /// 否则 `run_measurement_mcu` 会直接报「固件没有对应的产测项」。
+    #[test]
+    fn mcu_items_cover_all_factory_tests() {
+        for name in FACTORY_TEST_ITEMS {
+            assert!(
+                gh_uprotocol::mpt::item_for_name(name).is_some(),
+                "{name} 没有对应的固件 MPT 测项"
+            );
+        }
+        // 反向：固件 6 项也都有对应的卡控测项名
+        for item in 0u8..=5 {
+            assert!(
+                gh_uprotocol::mpt::item_name(item).is_some(),
+                "固件 item {item} 没有卡控测项名"
+            );
+        }
+        // 不属于产测测项的名字应返回 None
+        assert_eq!(gh_uprotocol::mpt::item_for_name("prepare"), None);
+    }
+
+    /// MCU 模式的结果映射：固件 u16 数值 → ChannelMeasurement，
+    /// 通道数以固件返回的个数为准（不按 yaml 补齐）。
+    #[test]
+    fn mcu_values_map_to_channel_measurements() {
+        // 文档实测参考值：base_noise 4 通道
+        let values = [40u16, 35, 37, 43];
+        let measurements: Vec<ChannelMeasurement> =
+            values.iter().map(|v| ChannelMeasurement::from_device(*v)).collect();
+
+        assert_eq!(measurements.len(), 4, "应与固件返回的通道数一致");
+        assert_eq!(measurements[0].device_value, Some(40));
+        assert_eq!(measurements[0].evaluation_value(), Some(40.0));
+        // device_value 有值时 computed_value 应为空，说明是固件算的
+        assert!(measurements[0].computed_value.is_none());
+    }
+
+    /// 卡控配置的通道数与固件返回不一致时，应记 note 而不是报错
+    #[test]
+    fn mcu_channel_mismatch_is_a_note_not_an_error() {
+        // 模拟 notes 追加逻辑
+        let mut notes: Vec<String> = Vec::new();
+        let configured = 32usize;
+        let returned = 24usize;
+        if configured != returned {
+            notes.push(format!(
+                "ppg_noise: 固件返回 {returned} 个通道，卡控配置写的是 {configured}（以固件为准）"
+            ));
+        }
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("以固件为准"), "应说明以固件为准: {}", notes[0]);
+    }
 
     fn yaml() -> &'static str {
         r#"

@@ -3212,6 +3212,7 @@ mod tests {
                 fail_action,
                 ..GlobalConfig::default()
             }),
+            compute_mode: None,
             tests: TestsConfig {
                 chip_init: None,
                 chip_uid: None,

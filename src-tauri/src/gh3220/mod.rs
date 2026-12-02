@@ -13,6 +13,7 @@ pub mod factory;
 pub mod factory_frames;
 pub mod link;
 pub mod manager;
+pub mod mpt;
 pub mod session;
 pub mod types;
 

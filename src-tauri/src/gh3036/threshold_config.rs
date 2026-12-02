@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tracing::{error, info, warn};
 
+use crate::factory::measurement::FactoryComputeMode;
+
 /// 阈值算子（S5：统一到 `crate::factory::threshold`，两芯片共享同一类型）
 pub use crate::factory::threshold::ThresholdOperator;
 
@@ -166,10 +168,21 @@ pub struct FactoryThresholdConfig {
     pub chip: Option<String>,
     #[serde(default)]
     pub global: Option<GlobalConfig>,
+    /// 计算模式：`app`（宿主统计原始帧）或 `mcu`（固件自算，逐项拉取结果）
+    ///
+    /// 缺省 `app`，保持既有配置兼容。GH3220 的 `mcu` 走固件 MPT（0x80..0x83）；
+    /// GH3036 的 `mcu` 走 RPC 的 `FS`/`FG`。
+    #[serde(default)]
+    pub compute_mode: Option<FactoryComputeMode>,
     pub tests: TestsConfig,
 }
 
 impl FactoryThresholdConfig {
+    /// 取计算模式，缺省按宿主侧统计
+    pub fn compute_mode(&self) -> FactoryComputeMode {
+        self.compute_mode.unwrap_or_default()
+    }
+
     pub fn from_yaml(yaml_str: &str) -> Result<Self, String> {
         serde_yaml::from_str(yaml_str).map_err(|e| format!("Failed to parse YAML: {}", e))
     }
@@ -673,6 +686,44 @@ pub fn generate_error_codes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `compute_mode` 缺省必须是 app —— 既有配置文件里没有这个字段，
+    /// 一旦缺省变成 mcu，所有现存产测都会走固件路径而失败。
+    #[test]
+    fn compute_mode_defaults_to_app_and_parses_both() {
+        let without = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(without.compute_mode(), FactoryComputeMode::App);
+        assert!(without.compute_mode.is_none(), "缺省时字段应为 None");
+
+        let app = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+compute_mode: app
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(app.compute_mode(), FactoryComputeMode::App);
+
+        let mcu = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+compute_mode: mcu
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(mcu.compute_mode(), FactoryComputeMode::Mcu);
+    }
 
     fn test_config_with_threshold(enabled: bool, maximum: u16) -> TestItemConfig {
         TestItemConfig {

@@ -22,6 +22,19 @@
 project: "GH3220"
 version: "1.0"
 chip: gh3220
+
+# 计算模式
+#   app（缺省）= 宿主从 0x0B 原始帧自己统计。需要「测试配置目录」里的 4 份 ini，
+#                由 ComBridge 解析后经 0xA1 下发给芯片。
+#   mcu         = 固件自己统计并返回结果。走固件内置的 MPT（0x80..0x83），
+#                寄存器表由固件按索引选择，**不需要 ini**，也不需要「测试配置目录」。
+#
+# mcu 模式的差异（固件为准）：
+#   - 通道数由固件编译期配置决定（如 CONFIG_FACTORY_PPG_NOISE_NUM=24），
+#     与下面 tests.*.channels 不一致时会在结果 notes 里提示，但不会报错。
+#   - CHIP UID 会有真实数据（app 模式下该列为空）。
+#   - 单项采样时长由固件控制（噪声 3.0s / CTR 1.5s），脚本不用管。
+compute_mode: app
 description: "GH3220 产测卡控配置"
 
 global:

@@ -6,6 +6,7 @@ import {
   DashboardOutlined,
   HeartOutlined,
   PlayCircleOutlined,
+  ReloadOutlined,
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -19,7 +20,13 @@ import Gh3036WaveformArea from '../parts/Gh3036WaveformArea';
 import { buildAlgoRows } from '../../../devices/metricProjection';
 import { GH3220_ALGO_SPEC_MAP } from '../../../devices/catalog/gh3220.metrics';
 import { useGh3220Store } from '../../../stores/gh3220Store';
-import { resolveGh3220Lang } from '../../../constants/gh3220Functions';
+import { useGh3220CommandConfig } from '../../../stores/gh3220CommandConfig';
+import {
+  encodeFunctionMask,
+  GH3220_FUNCTION_LIST,
+  resolveGh3220Lang,
+} from '../../../constants/gh3220Functions';
+import { formatErrorMessage } from '../../../utils/errorMessage';
 
 
 /** 指标卡行的图标顺序：与 profile.metrics 的声明顺序一致 */
@@ -104,6 +111,8 @@ const Gh3220Monitor: React.FC = () => {
   const startCapture = useGh3220Store((s) => s.startCapture);
   const stopCapture = useGh3220Store((s) => s.stopCapture);
   const clearWaveformData = useGh3220Store((s) => s.clearWaveformData);
+  const loadDeviceInfo = useGh3220Store((s) => s.loadDeviceInfo);
+  const selectedFunctions = useGh3220CommandConfig((s) => s.selectedFunctions);
 
   const [localHint, setLocalHint] = React.useState<string | null>(null);
 
@@ -122,9 +131,34 @@ const Gh3220Monitor: React.FC = () => {
   const isRunning = capture.active;
   const busy = status.state === 'connecting';
 
-  // 用当前已开启的功能位启动采样；若设备回读为空则给出明确提示而不是静默失败
+  /**
+   * 启动采样用的功能位（计划 G0-S3）。
+   *
+   * 旧实现只看 `deviceInfo.openedFunc`，而 `loadDeviceInfo()` 只在通道配置页/版本页
+   * 触发 —— 连接后直接进监控页会永远提示「无已开启功能」。改为三级回落：
+   *   ① 用户在配置页勾选的功能（语义值 → mask）
+   *   ② 设备回读的 openedFunc
+   *   ③ 已经收到过数据的功能
+   */
+  const selectedMask = useMemo(
+    () => encodeFunctionMask(selectedFunctions),
+    [selectedFunctions]
+  );
+  const observedMask = useMemo(() => {
+    let mask = 0;
+    for (const id of frames.keys()) {
+      const info = GH3220_FUNCTION_LIST.find((fn) => fn.id === id);
+      if (info) mask |= info.mask;
+    }
+    return mask >>> 0;
+  }, [frames]);
+  const funcMask = useMemo(() => {
+    if (selectedMask) return selectedMask;
+    if (deviceInfo?.openedFunc) return deviceInfo.openedFunc >>> 0;
+    return observedMask;
+  }, [selectedMask, deviceInfo, observedMask]);
+
   const handleStart = () => {
-    const funcMask = deviceInfo?.openedFunc ?? 0;
     if (funcMask === 0) {
       setLocalHint(t('monitor.noOpenedFunctions'));
       return;
@@ -139,6 +173,15 @@ const Gh3220Monitor: React.FC = () => {
       channelsOverride: capture.channelsOverride ?? null,
       csvEnabled: true,
     });
+  };
+
+  const handleRefreshDeviceInfo = async () => {
+    try {
+      await loadDeviceInfo();
+      setLocalHint(null);
+    } catch (err) {
+      setLocalHint(formatErrorMessage(err, t('version.readFailed')));
+    }
   };
 
   return (
@@ -160,7 +203,18 @@ const Gh3220Monitor: React.FC = () => {
         />
       )}
       {localHint && (
-        <Alert type="info" showIcon closable message={localHint} onClose={() => setLocalHint(null)} />
+        <Alert
+          type="info"
+          showIcon
+          closable
+          message={localHint}
+          onClose={() => setLocalHint(null)}
+          action={
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void handleRefreshDeviceInfo()}>
+              {t('monitor.refreshDeviceInfo')}
+            </Button>
+          }
+        />
       )}
 
       <MetricCardRow readings={readings} ns="gh3220" />

@@ -7,11 +7,6 @@ import { gh3036Api } from '../../api/gh3036';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Gh3036ConfigRegisterPreview, Gh3036VersionTypeConfig } from '../../api/types';
 import { formatErrorMessage } from '../../utils/errorMessage';
-import {
-  encodeGh3036FunctionBits,
-  SAMPLE_CTRL_START,
-  SAMPLE_CTRL_STOP,
-} from '../../devices/gh3036Sampling';
 
 const { Text } = Typography;
 const { useToken } = theme;
@@ -217,30 +212,21 @@ const Gh3036RpcList: React.FC = () => {
     }
   };
 
+  /**
+   * 采样启停统一走 store 的 `toggleSampling`：
+   * 它负责「记住本次启动的功能位」与跨入口互斥，避免本页与监控页各自维护
+   * `isRunning` 导致状态脱节（停止时用错功能位是真实 bug）。
+   */
   const handleStartFunction = async () => {
     if (rpcConfig.selectedFunctions.length === 0) {
       message.error(t('gh3036.functionSelectPlaceholder'));
       return;
     }
-    // 与监控页共用同一份功能位换算（devices/gh3036Sampling.ts），避免两处漂移
-    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
-
-    const success = await handleExecuteRpc('S', [funcBits.toString(), SAMPLE_CTRL_START]);
-    if (success) {
-      setRpcConfig({ isRunning: true });
-    }
+    await useGh3036Store.getState().toggleSampling(true);
   };
 
   const handleStopFunction = async () => {
-    if (rpcConfig.selectedFunctions.length === 0) {
-      message.error(t('gh3036.functionSelectPlaceholder'));
-      return;
-    }
-    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
-    const success = await handleExecuteRpc('S', [funcBits.toString(), SAMPLE_CTRL_STOP]);
-    if (success) {
-      setRpcConfig({ isRunning: false });
-    }
+    await useGh3036Store.getState().toggleSampling(false);
   };
 
   const handleSendExtended = async () => {

@@ -479,11 +479,21 @@
     "colChannel": "Channel",
     "colValue": "Value",
     "channelsWithData": "channels with data",
-    "chipUidReserved": "— (not readable on GH3220 yet; reserved and not judged)",
     "runDuration": "Duration",
     "prereqChipIni": "*.ini (exported by the vendor config tool)",
     "prereqWorkMode": "WORK_MODE + START (no hardware noise mode)",
-    "prereqResult": "<CSV dir>/factory/factory_gh3220_*.csv"
+    "prereqResult": "<CSV dir>/factory/factory_gh3220_*.csv",
+    "status": {
+      "idle": "Idle",
+      "running": "Running",
+      "waiting_for_environment_switch": "Waiting for environment switch",
+      "completed": "Completed",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "waitingForSwitch": "Waiting for environment switch",
+    "busy": "A factory test run is already in progress; wait for it or abort first",
+    "chipsReserved": "N/A (UID is not read on this chip)"
   },
   "switchChip": "Switch chip",
   "tabsLabel": "Device tabs"

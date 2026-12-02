@@ -46,31 +46,28 @@ const Gh3036WaveformArea: React.FC = () => {
     streamStalled,
     rpcConfig,
     toggleSampling,
+    samplingInFlight,
   } = useGh3036Store();
-
-  const [samplingBusy, setSamplingBusy] = useState(false);
 
   /**
    * 采样启停（本轮新增）。
    *
    * 之前这个入口只在「协议 → RPC 列表」页，监控页看不到数据时无从下手。
    * 现在监控页标题栏直接提供，两个芯片的交互就此一致。
+   *
+   * 互斥与在途标志放在 store 层：监控页与 RPC 页是两个独立入口，
+   * 组件局部 state 管不住对方。
    */
   const handleToggleSampling = async (start: boolean) => {
     if (rpcConfig.selectedFunctions.length === 0) {
       message.error(t('monitor.selectFunctionsFirst'));
       return;
     }
-    setSamplingBusy(true);
-    try {
-      const ok = await toggleSampling(start);
-      if (ok) {
-        message.success(start ? t('monitor.samplingStarted') : t('monitor.samplingStopped'));
-      } else {
-        message.error(t('monitor.samplingFailed'));
-      }
-    } finally {
-      setSamplingBusy(false);
+    const ok = await toggleSampling(start);
+    if (ok) {
+      message.success(start ? t('monitor.samplingStarted') : t('monitor.samplingStopped'));
+    } else if (!samplingInFlight) {
+      message.error(t('monitor.samplingFailed'));
     }
   };
 
@@ -198,7 +195,7 @@ const Gh3036WaveformArea: React.FC = () => {
         <Alert
           type="warning"
           showIcon
-          message={t('monitor.streamStalledTitle')}
+          title={t('monitor.streamStalledTitle')}
           description={t('monitor.streamStalledDesc')}
         />
       )}
@@ -207,11 +204,12 @@ const Gh3036WaveformArea: React.FC = () => {
         size="small"
         title={
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('monitor.dataMonitor')}</span>
-            <Space>
+            <span style={{ whiteSpace: 'nowrap', flex: '0 0 auto' }}>{t('monitor.dataMonitor')}</span>
+            {/* wrap：窗口变窄时换行而不是横向溢出把「清除数据」挤出可视区 */}
+            <Space wrap size={8} style={{ justifyContent: 'flex-end' }}>
               <CaptureToggle
                 running={rpcConfig.isRunning}
-                busy={samplingBusy}
+                busy={samplingInFlight}
                 onStart={() => void handleToggleSampling(true)}
                 onStop={() => void handleToggleSampling(false)}
                 startLabel={t('monitor.startCapture')}

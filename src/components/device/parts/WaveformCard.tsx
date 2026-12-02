@@ -184,10 +184,16 @@ const WaveformCard: React.FC<WaveformCardProps> = ({
         size="small"
         title={
           <div
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+            }}
           >
-            <span>{title}</span>
-            <Space wrap size={8}>
+            {/* 标题不参与收缩，避免右侧换行时标题垂直居中「悬」在两行控件之间 */}
+            <span style={{ whiteSpace: 'nowrap', flex: '0 0 auto' }}>{title}</span>
+            <Space wrap size={8} style={{ justifyContent: 'flex-end' }}>
               {extraLeading}
 
               <Tooltip title={duration.tooltip}>

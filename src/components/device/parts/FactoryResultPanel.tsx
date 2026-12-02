@@ -52,9 +52,15 @@ function formatMeasurement(m: ChannelMeasurement): string {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
 }
 
-function uuidToHex(uuid: number[] | undefined): string {
-  if (!uuid || uuid.length === 0) return '';
-  return uuid.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('');
+function uuidToHex(uuid: number[] | undefined): string | null {
+  if (!uuid || uuid.length === 0) return null;
+  return uuid
+    .map((b) => {
+      // 防御非法字节：负数/超范围会让 toString(16) 产出 "-1"/"12c" 这种非法 hex
+      const safe = Number.isInteger(b) && b >= 0 && b <= 255 ? b : 0;
+      return safe.toString(16).toUpperCase().padStart(2, '0');
+    })
+    .join('');
 }
 
 /**
@@ -66,7 +72,12 @@ function uuidToHex(uuid: number[] | undefined): string {
 export const FactoryResultPanel: React.FC<{
   result: FactoryResultModel | null;
   ns: string;
-  /** 芯片是否支持 UID（GH3220 不支持，显示「预留」） */
+  /**
+   * 芯片是否支持读 UID。
+   *
+   * 当前唯一调用方 GH3220 传 `false`（本机型不读 UID），`true` 分支留给将来
+   * 接入 UID 的芯片 —— GH3036 有自己的结果卡，尚未迁到本面板。
+   */
   supportsUid: boolean;
 }> = ({ result, ns, supportsUid }) => {
   const { t: tRoot } = useTranslation();
@@ -97,10 +108,13 @@ export const FactoryResultPanel: React.FC<{
 
   const pass = result.overallResult?.toUpperCase() === 'PASS';
   const uuid = uuidToHex(result.uuid);
+  // 未知步骤（后端将来新增）排到最后，而不是 indexOf 返回 -1 时排到最前
+  const stepRank = (step: string) => {
+    const index = STEP_ORDER.indexOf(step as (typeof STEP_ORDER)[number]);
+    return index === -1 ? STEP_ORDER.length : index;
+  };
   const orderedSteps = [...(result.steps ?? [])].sort(
-    (a, b) =>
-      STEP_ORDER.indexOf(a.step as (typeof STEP_ORDER)[number]) -
-      STEP_ORDER.indexOf(b.step as (typeof STEP_ORDER)[number])
+    (a, b) => stepRank(a.step) - stepRank(b.step)
   );
 
   return (
@@ -130,7 +144,7 @@ export const FactoryResultPanel: React.FC<{
             <Text code>{uuid}</Text>
           ) : (
             <Text type="secondary">
-              {supportsUid ? '--' : t('factory.chipUidReserved')}
+              {supportsUid ? '--' : t('factory.chipsReserved')}
             </Text>
           )}
         </Descriptions.Item>
@@ -162,7 +176,8 @@ export const FactoryResultPanel: React.FC<{
 
       <Collapse
         size="small"
-        defaultActiveKey={MEASURE_KEYS}
+        // 测量项的折叠 key 是 `measure-<name>`，这里必须与之对齐，否则默认展开不生效
+        defaultActiveKey={MEASURE_KEYS.map((key) => `measure-${key}`)}
         items={[
           ...orderedSteps.map((step, index) => ({
             key: `step-${step.step}-${index}`,

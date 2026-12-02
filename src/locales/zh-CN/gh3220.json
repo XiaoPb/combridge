@@ -479,11 +479,21 @@
     "colChannel": "通道",
     "colValue": "数值",
     "channelsWithData": "个通道有数据",
-    "chipUidReserved": "—（GH3220 暂不支持读取，预留且不参与判定）",
     "runDuration": "耗时",
     "prereqChipIni": "*.ini（功能配置工具导出）",
     "prereqWorkMode": "WORK_MODE + START（无硬件噪声模式）",
-    "prereqResult": "<CSV 目录>/factory/factory_gh3220_*.csv"
+    "prereqResult": "<CSV 目录>/factory/factory_gh3220_*.csv",
+    "status": {
+      "idle": "空闲",
+      "running": "执行中",
+      "waiting_for_environment_switch": "等待环境切换",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "已中止"
+    },
+    "waitingForSwitch": "等待切换测试环境",
+    "busy": "已有一轮产测在执行，请等待其结束或先中止",
+    "chipsReserved": "不适用（本机型不读取 UID）"
   },
   "switchChip": "切换芯片",
   "tabsLabel": "设备页签"

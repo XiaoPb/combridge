@@ -134,6 +134,8 @@ const Gh3220Monitor: React.FC = () => {
 
   const handleStart = () => {
     if (funcMask === 0) {
+      // 不用 disabled 拦住入口：灰按钮没有任何解释，用户无从下手。
+      // 保持可点击，点了给出明确原因与下一步。
       setLocalHint(t('monitor.noOpenedFunctions'));
       return;
     }
@@ -168,11 +170,17 @@ const Gh3220Monitor: React.FC = () => {
         overflow: 'auto',
       }}
     >
-      {streamStalled && (
+      {/*
+        流停滞告警只在「采集进行中」才显示。
+        后端 watchdog 只在 capture.active 时判定，用户主动停止后 last_data_at
+        不再推进，下一个 tick 会再次判定 stalled 并广播 —— 若不门控，用户自己
+        停的采样却被告知「设备已停止发送数据」。GH3036 侧一直有这个门控。
+      */}
+      {streamStalled && capture.active && (
         <Alert
           type="warning"
           showIcon
-          message={t('monitor.streamStalledTitle')}
+          title={t('monitor.streamStalledTitle')}
           description={t('monitor.streamStalledDesc')}
         />
       )}
@@ -181,7 +189,7 @@ const Gh3220Monitor: React.FC = () => {
           type="info"
           showIcon
           closable
-          message={localHint}
+          title={localHint}
           onClose={() => setLocalHint(null)}
           action={
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void handleRefreshDeviceInfo()}>
@@ -201,7 +209,8 @@ const Gh3220Monitor: React.FC = () => {
         capture={{
           running: isRunning,
           busy,
-          canStart: status.state !== 'disconnected' && funcMask !== 0,
+          // 只有链路断开时才禁用；功能位为 0 时保持可点，点了给出原因
+          canStart: status.state !== 'disconnected',
           records: capture.records,
           onStart: handleStart,
           onStop: () => void stopCapture(),

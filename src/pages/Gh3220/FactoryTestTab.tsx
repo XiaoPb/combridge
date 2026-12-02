@@ -18,7 +18,6 @@ import {
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
-  SwapOutlined,
 } from '@ant-design/icons';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +25,7 @@ import { gh3220Api } from '../../api/gh3220';
 import type {
   Gh3220FactoryProgress,
   Gh3220FactoryResult,
+  Gh3220FactoryStatus,
   Gh3220ValidateReport,
 } from '../../types/gh3220';
 import { formatErrorMessage } from '../../utils/errorMessage';
@@ -34,6 +34,9 @@ import FactoryResultPanel, {
 } from '../../components/device/parts/FactoryResultPanel';
 
 const { Text, Paragraph } = Typography;
+
+/** 终态：轮询可以停 */
+const TERMINAL_STATUSES: Gh3220FactoryStatus[] = ['completed', 'failed', 'stopped'];
 
 /**
  * GH3220 产测页（S7）。
@@ -51,13 +54,21 @@ const Gh3220FactoryTestTab: React.FC = () => {
   const [configPath, setConfigPath] = useState<string | null>(null);
   const [configDir, setConfigDir] = useState<string | null>(null);
   const [report, setReport] = useState<Gh3220ValidateReport | null>(null);
-  const [running, setRunning] = useState(false);
-  const [waitingSwitch, setWaitingSwitch] = useState(false);
+  /**
+   * `running` 不再单独维护：它是 `progress.status` 的派生值。
+   * 两个真相源会导致「点了中止但 UI 仍显示运行中」「切页签回来按钮全灰」等问题。
+   */
   const [progress, setProgress] = useState<Gh3220FactoryProgress | null>(null);
   const [result, setResult] = useState<Gh3220FactoryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 本轮产测耗时（毫秒）：只在结果返回时冻结，不随重渲染变化 */
+  const [durationMs, setDurationMs] = useState<number | null>(null);
 
   const pollTimer = useRef<number | null>(null);
+  /** 组件是否仍挂载：避免卸载后 setState */
+  const alive = useRef(true);
+  /** 轮询请求是否在途：避免慢响应导致进度回跳 */
+  const inFlight = useRef(false);
 
   const stopPolling = useCallback(() => {
     if (pollTimer.current !== null) {
@@ -66,7 +77,60 @@ const Gh3220FactoryTestTab: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => stopPolling, [stopPolling]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      stopPolling();
+    };
+  }, [stopPolling]);
+
+  const statusOf = progress?.status;
+  const waitingSwitch = statusOf === 'waiting_for_environment_switch';
+  const running = statusOf === 'running' || waitingSwitch;
+  const stopped = statusOf === 'stopped';
+
+  /** 拉一次后端状态（带 catch 与在途去重） */
+  const syncStatus = useCallback(async () => {
+    if (inFlight.current) return null;
+    inFlight.current = true;
+    try {
+      const next = await gh3220Api.factoryTestStatus();
+      if (!alive.current) return null;
+      setProgress(next);
+      return next;
+    } catch {
+      // 设备断开 / 未托管时会 reject；不要让 interval 每秒刷未处理拒绝
+      if (alive.current) stopPolling();
+      return null;
+    } finally {
+      inFlight.current = false;
+    }
+  }, [stopPolling]);
+
+  /**
+   * 页签切回来时同步一次后端状态。
+   *
+   * `DevicePage` 按页签卸载重挂组件，若不同步，产测在后台停在
+   * `waiting_for_environment_switch` 时用户回来会看到「继续」按钮不可用，
+   * 却没有任何入口确认 —— 后端一直阻塞到超时。
+   */
+  useEffect(() => {
+    void syncStatus().then((next) => {
+      if (!next) return;
+      if (next.status === 'running' || next.status === 'waiting_for_environment_switch') {
+        void gh3220Api.factoryTestGetResult().then((r) => {
+          if (alive.current && r) setResult(r);
+        });
+      } else {
+        void gh3220Api.factoryTestGetResult().then((r) => {
+          if (alive.current) setResult(r ?? null);
+        });
+      }
+    });
+    // 只在挂载时同步一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const validate = useCallback(
     async (config: string, dir: string) => {
@@ -108,8 +172,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
     }
     setError(null);
     setResult(null);
-    setRunning(true);
-    setWaitingSwitch(false);
+    setDurationMs(null);
     setProgress({
       status: 'running',
       currentStep: '',
@@ -117,15 +180,14 @@ const Gh3220FactoryTestTab: React.FC = () => {
       message: '',
     });
 
+    // 计时用 monotonic 时钟，且在结果返回时**冻结**：
+    // 之前在渲染期用 Date.now() - result.timestamp 计算，导致产测结束后
+    // 页面挂机时数字仍持续增长（挂 10 分钟显示 600s），用户会当成真实耗时。
+    const startedAt = performance.now();
+
     pollTimer.current = window.setInterval(() => {
-      void gh3220Api.factoryTestStatus().then((next) => {
-        setProgress(next);
-        setWaitingSwitch(next.status === 'waiting_for_environment_switch');
-        if (
-          next.status === 'completed' ||
-          next.status === 'failed' ||
-          next.status === 'stopped'
-        ) {
+      void syncStatus().then((next) => {
+        if (next && TERMINAL_STATUSES.includes(next.status)) {
           stopPolling();
         }
       });
@@ -133,19 +195,21 @@ const Gh3220FactoryTestTab: React.FC = () => {
 
     try {
       const outcome = await gh3220Api.factoryTestStart(configPath, configDir);
+      if (!alive.current) return;
       setResult(outcome);
+      setDurationMs(performance.now() - startedAt);
       if (outcome.overallResult === 'PASS') {
         message.success(t('factory.finishedPass'));
+      } else if (outcome.errorCode === 'FACTORY_BUSY') {
+        message.warning(t('factory.busy'));
       } else {
         message.warning(t('factory.finishedFail'));
       }
     } catch (err) {
-      setError(formatErrorMessage(err, t('factory.runFailed')));
+      if (alive.current) setError(formatErrorMessage(err, t('factory.runFailed')));
     } finally {
       stopPolling();
-      setRunning(false);
-      setWaitingSwitch(false);
-      void gh3220Api.factoryTestStatus().then(setProgress);
+      await syncStatus();
     }
   };
 
@@ -153,6 +217,8 @@ const Gh3220FactoryTestTab: React.FC = () => {
     try {
       await gh3220Api.factoryTestStop();
       message.info(t('factory.stopRequested'));
+      // 立刻反映「已请求中止」，不要让 UI 停在运行态直到本轮采集窗口结束
+      setProgress((prev) => (prev ? { ...prev, status: 'stopped' } : prev));
     } catch (err) {
       message.error(formatErrorMessage(err, t('factory.runFailed')));
     }
@@ -161,8 +227,9 @@ const Gh3220FactoryTestTab: React.FC = () => {
   const handleContinue = async () => {
     try {
       await gh3220Api.factoryTestContinue();
-      setWaitingSwitch(false);
       message.success(t('factory.continueRequested'));
+      // 状态由后端轮询回填，不在这里手工改
+      await syncStatus();
     } catch (err) {
       message.error(formatErrorMessage(err, t('factory.runFailed')));
     }
@@ -272,14 +339,10 @@ const Gh3220FactoryTestTab: React.FC = () => {
               >
                 {t('factory.start')}
               </Button>
-              <Button
-                size="small"
-                icon={<SwapOutlined />}
-                disabled={!waitingSwitch}
-                onClick={() => void handleContinue()}
-              >
-                {t('factory.continue')}
-              </Button>
+              {/*
+                「继续」只在等待环境切换时出现，且**只出现在下方 Alert 里**。
+                标题栏再放一个同样的主按钮会让用户犹豫点哪个。
+              */}
               <Button
                 size="small"
                 danger
@@ -293,8 +356,10 @@ const Gh3220FactoryTestTab: React.FC = () => {
                 size="small"
                 icon={<ReloadOutlined />}
                 onClick={() => {
-                  void gh3220Api.factoryTestStatus().then(setProgress);
-                  void gh3220Api.factoryTestGetResult().then((r) => setResult(r ?? null));
+                  void syncStatus();
+                  void gh3220Api.factoryTestGetResult().then((r) => {
+                    if (alive.current) setResult(r ?? null);
+                  });
                 }}
               >
                 {t('factory.refresh')}
@@ -304,22 +369,34 @@ const Gh3220FactoryTestTab: React.FC = () => {
         >
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
             <Space size={8} wrap>
-              <Tag color={running ? 'processing' : 'default'}>
-                {(progress?.status ?? 'idle').toUpperCase()}
+              <Tag
+                color={
+                  waitingSwitch ? 'warning' : running ? 'processing' : stopped ? 'default' : 'default'
+                }
+              >
+                {t(`factory.status.${statusOf ?? 'idle'}`, {
+                  defaultValue: statusOf ?? 'idle',
+                })}
               </Tag>
               {progress?.currentStep && <Text type="secondary">{progress.currentStep}</Text>}
               {progress?.message && <Text type="secondary">{progress.message}</Text>}
             </Space>
             <Progress
               percent={Math.round((progress?.progress ?? 0) * 100)}
-              status={running ? 'active' : 'normal'}
+              // 等待人工操作时不能显示「还在跑」的流光动画
+              status={running && !waitingSwitch ? 'active' : 'normal'}
               size="small"
+              format={
+                waitingSwitch
+                  ? () => t('factory.waitingForSwitch')
+                  : undefined
+              }
             />
             {waitingSwitch && (
               <Alert
                 type="warning"
                 showIcon
-                message={t('factory.envSwitchTitle')}
+                title={t('factory.envSwitchTitle')}
                 description={t('factory.envSwitchHint')}
                 action={
                   <Button size="small" type="primary" onClick={() => void handleContinue()}>
@@ -343,10 +420,10 @@ const Gh3220FactoryTestTab: React.FC = () => {
                 }
               />
             )}
-            {result && (
+            {result && durationMs !== null && (
               <Paragraph style={{ margin: 0 }}>
                 <Text type="secondary">{t('factory.runDuration')}: </Text>
-                <Text>{((Date.now() - result.timestamp) / 1000).toFixed(1)}s</Text>
+                <Text>{(durationMs / 1000).toFixed(1)}s</Text>
               </Paragraph>
             )}
           </Space>

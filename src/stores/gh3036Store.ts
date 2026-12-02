@@ -234,6 +234,17 @@ interface Gh3036State {
    * 命令失败会抛错，由调用方提示。
    */
   toggleSampling: (start: boolean) => Promise<boolean>;
+
+  /** 采样命令是否在途（互斥用，监控页与 RPC 页共享） */
+  samplingInFlight: boolean;
+
+  /**
+   * 本次采样使用的功能位。
+   *
+   * 停止时必须复用它而不是重新读当前勾选 —— 采样期间用户可能改过功能多选，
+   * 用新勾选去停会关错功能，造成「UI 已停止但设备仍在推数据」。
+   */
+  runningFuncBits: number | null;
   subscribeEvents: () => Promise<void>;
   unsubscribeEvents: () => void;
   loadLibraryStatus: () => Promise<void>;
@@ -370,6 +381,9 @@ export const useGh3036Store = create<Gh3036State>()(
     version: '-',
     versionType: 1,
   },
+
+  samplingInFlight: false,
+  runningFuncBits: null,
   
   factoryTest: {
     status: 'idle',
@@ -781,12 +795,23 @@ export const useGh3036Store = create<Gh3036State>()(
   },
   
   toggleSampling: async (start) => {
-    const { rpcConfig, executeRpc } = get();
-    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
+    const { rpcConfig, executeRpc, samplingInFlight, runningFuncBits } = get();
+    // 互斥：连点两次或监控页与 RPC 页同时点，都会下发重复的 S 命令，
+    // 后到的那条会覆盖 isRunning，且失败顺序不确定
+    if (samplingInFlight) return false;
+
+    // 停止时必须用「当初启动的那组功能位」：RPC 页的功能多选在采样期间可编辑，
+    // 若用当前勾选去停，会去关一组从未开启的功能，真正在跑的那组继续推数据，
+    // 而 UI 已经显示已停止 —— 状态与设备脱节。
+    const funcBits = start
+      ? encodeGh3036FunctionBits(rpcConfig.selectedFunctions)
+      : (runningFuncBits ?? encodeGh3036FunctionBits(rpcConfig.selectedFunctions));
     if (funcBits === 0) {
       // 与既有行为一致：没勾选功能就不发命令
       return false;
     }
+
+    set({ samplingInFlight: true });
     try {
       await executeRpc('S', [
         funcBits.toString(),
@@ -794,11 +819,14 @@ export const useGh3036Store = create<Gh3036State>()(
       ]);
       set((state) => ({
         rpcConfig: { ...state.rpcConfig, isRunning: start },
+        runningFuncBits: start ? funcBits : null,
       }));
       return true;
     } catch {
       // executeRpc 已经把格式化后的错误写进 state.error 并抛出
       return false;
+    } finally {
+      set({ samplingInFlight: false });
     }
   },
 

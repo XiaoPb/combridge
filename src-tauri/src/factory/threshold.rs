@@ -131,7 +131,7 @@ impl ChannelRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChannelEvaluationResult {
     pub channel_index: usize,
     pub value: Option<f64>,

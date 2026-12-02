@@ -161,7 +161,7 @@ pub fn run() {
         .manage(action_dispatcher)
         .manage(gh3036_manager.clone())
         .manage(gh3220_manager)
-        .manage(gh3220_factory)
+        .manage(gh3220_factory.clone())
         .manage(waveform_manager)
         .manage(parser_script_manager)
         .manage(json_config_manager)

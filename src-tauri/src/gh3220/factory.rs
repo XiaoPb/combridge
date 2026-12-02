@@ -34,7 +34,7 @@ use super::manager::Gh3220Manager;
 use super::types::function_name;
 
 /// 一轮产测的状态
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Gh3220FactoryStatus {
     #[default]
@@ -295,17 +295,8 @@ impl Gh3220FactoryConfig {
             if !item.enabled {
                 continue;
             }
-            match kind {
-                TestKind::AlgoDirect
-                | TestKind::RawStatistic
-                | TestKind::AgcStatistic
-                | TestKind::AgcGainCheck
-                | TestKind::FieldStatistic => {
-                    if item.function_id.is_none() {
-                        errors.push(format!("{}: 采集类测项必须指定 function_id", item.name));
-                    }
-                }
-                _ => {}
+            if kind.needs_collection() && item.function_id.is_none() {
+                errors.push(format!("{}: 采集类测项必须指定 function_id", item.name));
             }
             if kind == TestKind::AlgoDirect && item.index.is_none() {
                 errors.push(format!("{}: algo_direct 必须指定 index", item.name));
@@ -370,7 +361,7 @@ pub fn function_bit(function_id: u8) -> u32 {
 }
 
 /// 单个测项的执行结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Gh3220StepResult {
     pub name: String,
@@ -384,7 +375,7 @@ pub struct Gh3220StepResult {
 }
 
 /// 一轮产测结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Gh3220FactoryResult {
     pub chip: String,
@@ -405,7 +396,7 @@ pub struct Gh3220FactoryResult {
 }
 
 /// 进度事件（供前端订阅）
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Gh3220FactoryProgress {
     pub status: Gh3220FactoryStatus,
@@ -1003,7 +994,7 @@ impl Gh3220FactoryDriver {
 }
 
 /// 校验报告
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Gh3220ValidateReport {
     pub project: Option<String>,

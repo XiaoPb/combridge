@@ -56,6 +56,8 @@ pub struct McpContext {
     pub gh3036: Gh3036ManagerRef,
     /// GH3220 UProtocol 管理器（单会话，GUI 与 MCP 共用）
     pub gh3220: Gh3220ManagerRef,
+    /// GH3220 产测驱动（与 GUI 共用实例）
+    pub gh3220_factory: Arc<crate::gh3220::Gh3220FactoryDriver>,
     /// 最近一次 MCP 发起的产测 job（用于超时降级后的续等）
     pub factory_job: RwLock<Option<FactoryJob>>,
     /// 波形缓冲（与 GUI 共用同一份实例，MCP 写入的数据 GUI 立即可见）
@@ -88,6 +90,11 @@ impl McpContext {
         let event_bus = app.state::<Arc<EventBus>>().inner().clone();
         let gh3036 = app.state::<Gh3036ManagerRef>().inner().clone();
         let gh3220 = app.state::<Gh3220ManagerRef>().inner().clone();
+        // GH3220 产测驱动（与 GUI 共用同一实例，二者不会同时跑两轮）
+        let gh3220_factory = app
+            .state::<Arc<crate::gh3220::Gh3220FactoryDriver>>()
+            .inner()
+            .clone();
         let waveform = app.state::<Arc<WaveformManager>>().inner().clone();
         let protocols = app.state::<Arc<PluginManager>>().inner().clone();
         let ota = app.state::<Arc<OtaManager>>().inner().clone();
@@ -123,6 +130,7 @@ impl McpContext {
             opened_by_mcp: RwLock::new(HashSet::new()),
             gh3036,
             gh3220,
+            gh3220_factory,
             factory_job: RwLock::new(None),
             waveform,
             protocols,

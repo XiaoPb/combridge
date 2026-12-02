@@ -3,6 +3,8 @@ pub mod compat;
 pub mod dashboard;
 pub mod device;
 pub mod error;
+/// 芯片无关的产测通用层（阈值/配置/结果/编排/ini 解析）
+pub mod factory;
 pub mod gh3036;
 pub mod gh3220;
 pub mod mcp;

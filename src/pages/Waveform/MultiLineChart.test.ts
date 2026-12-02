@@ -30,7 +30,10 @@ describe('MultiLineChart line statistics', () => {
     expect(point[0]).toMatchObject({ min: 2, max: 2, avg: 2, diff: 0 });
   });
 
-  it('formats missing statistics as a placeholder', async () => {
+  // 该用例会在运行时 `import('./MultiLineChart')`，而该模块会连带拉起 ECharts
+  // （体积大、解析慢）。在冷缓存 / 全量并发跑时曾出现 5s 默认超时抖动，
+  // 单跑或热态下稳定通过。这里给足编译预算，避免把 CI 噪音当成失败。
+  it('formats missing statistics as a placeholder', { timeout: 20000 }, async () => {
     const chartModule = await import('./MultiLineChart');
     const formatLineStatistic = (chartModule as Record<string, unknown>)
       .formatLineStatistic as (value: number | null) => string;

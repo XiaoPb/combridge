@@ -2,7 +2,6 @@ use tauri::State;
 use tracing::{debug, error, info};
 
 use crate::error::{ComBridgeError, Result};
-use crate::gh3036::CsvConfig;
 use crate::gh3036::Gh3036ManagerRef;
 use crate::state::{MenuVisibilityPreferences, Preferences, StatePersistenceRef};
 
@@ -163,86 +162,115 @@ pub async fn update_gh3036_channel_preferences(
     Ok(())
 }
 
+/// 更新两芯片共用的 CSV 偏好（计划 G1-S5 / 用户决策 D6）。
+///
+/// 目录与空闲关闭时长只有一份；「是否写 CSV」按芯片独立。
+/// 保存后立刻同步到两个 manager（目录变更会关闭旧 writer，下次按新目录重建）。
+#[tauri::command]
+pub async fn update_csv_preferences(
+    persistence: State<'_, StatePersistenceRef>,
+    gh3036: State<'_, Gh3036ManagerRef>,
+    gh3220: State<'_, crate::gh3220::Gh3220ManagerRef>,
+    output_dir: String,
+    idle_close_secs: Option<u64>,
+    enabled_gh3036: Option<bool>,
+    enabled_gh3220: Option<bool>,
+) -> Result<()> {
+    debug!("更新共用 CSV 偏好设置");
+
+    if output_dir.trim().is_empty() {
+        return Err(ComBridgeError::config(
+            "CSV 输出目录不能为空，请选择目录".to_string(),
+        ));
+    }
+
+    let persistence = persistence.inner().write().await;
+    let mut prefs = persistence
+        .load_preferences()
+        .await
+        .unwrap_or_else(|_| Preferences::default());
+
+    let csv = &mut prefs.csv;
+    csv.output_dir = output_dir;
+    if let Some(secs) = idle_close_secs {
+        csv.idle_close_secs = secs.min(crate::gh3036::MAX_CSV_IDLE_CLOSE_SECS);
+    }
+    if let Some(flag) = enabled_gh3036 {
+        csv.enabled_gh3036 = flag;
+    }
+    if let Some(flag) = enabled_gh3220 {
+        csv.enabled_gh3220 = flag;
+    }
+
+    let shared = prefs.csv.clone();
+    persistence.save_preferences(&prefs).await.map_err(|e| {
+        error!("保存偏好设置失败: {}", e);
+        e
+    })?;
+    drop(persistence);
+
+    if let Err(e) = gh3036.inner().set_csv_config(shared.to_gh3036_config()) {
+        error!("同步更新 GH3036 CSV 配置失败: {}", e);
+    }
+    gh3220
+        .inner()
+        .set_csv_config(shared.to_gh3220_config())
+        .map_err(|e| ComBridgeError::config(e.to_string()))?;
+
+    info!("共用 CSV 偏好已更新并同步到两个 manager");
+    Ok(())
+}
+
+/// 更新 GH3036 CSV 偏好。
+///
+/// 计划 G1-S5 起目录由两芯片共用：本命令**只改 GH3036 的写入开关**，
+/// 目录统一走 `update_csv_preferences`。保留一版以兼容旧前端。
 #[tauri::command]
 pub async fn update_gh3036_csv_preferences(
     persistence: State<'_, StatePersistenceRef>,
     manager: State<'_, Gh3036ManagerRef>,
+    gh3220: State<'_, crate::gh3220::Gh3220ManagerRef>,
     enabled: bool,
     output_dir: String,
     idle_close_secs: Option<u64>,
 ) -> Result<()> {
-    debug!("更新GH3036 CSV偏好设置");
-
-    let persistence = persistence.inner().write().await;
-    let mut prefs = persistence
-        .load_preferences()
-        .await
-        .unwrap_or_else(|_| Preferences::default());
-
-    // 未传该参数时保留已保存的值，避免旧前端把配置覆盖成默认
-    let idle_close_secs = idle_close_secs.unwrap_or(prefs.gh3036_csv.idle_close_secs);
-
-    prefs.gh3036_csv.enabled = enabled;
-    prefs.gh3036_csv.output_dir = output_dir.clone();
-    prefs.gh3036_csv.idle_close_secs = idle_close_secs;
-
-    persistence.save_preferences(&prefs).await.map_err(|e| {
-        error!("保存偏好设置失败: {}", e);
-        e
-    })?;
-
-    let config = CsvConfig {
-        enabled,
+    debug!("更新GH3036 CSV偏好设置（转发到共用配置）");
+    update_csv_preferences(
+        persistence,
+        manager,
+        gh3220,
         output_dir,
         idle_close_secs,
-    };
-    if let Err(e) = manager.set_csv_config(config) {
-        error!("同步更新后端CSV配置失败: {}", e);
-    }
-
-    info!("GH3036 CSV偏好设置已更新并同步到后端");
-    Ok(())
+        Some(enabled),
+        None,
+    )
+    .await
 }
 
-/// 更新 GH3220 CSV 偏好（对齐 `update_gh3036_csv_preferences`）。
+/// 更新 GH3220 CSV 偏好。
 ///
-/// 计划 §7 W4：此前 GH3220 只能通过 `gh3220_update_preferences` 整包保存，
-/// 且没有「目录可写性」校验；这里补齐单点保存 + 立即同步到 manager。
+/// 计划 G1-S5 起目录由两芯片共用：本命令**只改 GH3220 的写入开关**，
+/// 目录统一走 `update_csv_preferences`。保留一版以兼容旧前端。
 #[tauri::command]
 pub async fn update_gh3220_csv_preferences(
     persistence: State<'_, StatePersistenceRef>,
     manager: State<'_, crate::gh3220::Gh3220ManagerRef>,
+    gh3036: State<'_, Gh3036ManagerRef>,
     enabled: bool,
     output_dir: String,
     idle_close_secs: Option<u64>,
 ) -> Result<()> {
-    debug!("更新GH3220 CSV偏好设置");
-
-    let persistence = persistence.inner().write().await;
-    let mut prefs = persistence
-        .load_preferences()
-        .await
-        .unwrap_or_else(|_| Preferences::default());
-
-    // 未传该参数时保留已保存的值，避免旧前端把配置覆盖成默认
-    let idle_close_secs = idle_close_secs.unwrap_or(prefs.gh3220.csv.idle_close_secs);
-
-    prefs.gh3220.csv.enabled = enabled;
-    prefs.gh3220.csv.output_dir = output_dir.clone();
-    prefs.gh3220.csv.idle_close_secs = idle_close_secs;
-
-    persistence.save_preferences(&prefs).await.map_err(|e| {
-        error!("保存偏好设置失败: {}", e);
-        e
-    })?;
-
-    manager
-        .inner()
-        .set_csv_config(prefs.gh3220.to_csv_config())
-        .map_err(|e| ComBridgeError::config(e.to_string()))?;
-
-    info!("GH3220 CSV偏好设置已更新并同步到后端");
-    Ok(())
+    debug!("更新GH3220 CSV偏好设置（转发到共用配置）");
+    update_csv_preferences(
+        persistence,
+        gh3036,
+        manager,
+        output_dir,
+        idle_close_secs,
+        None,
+        Some(enabled),
+    )
+    .await
 }
 
 #[tauri::command]

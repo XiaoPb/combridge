@@ -135,7 +135,7 @@ impl StatePersistence {
             .await
             .map_err(|e| ComBridgeError::io(format!("读取偏好设置文件失败: {}", e)))?;
 
-        let prefs: Preferences = match serde_yaml::from_str(&content) {
+        let mut prefs: Preferences = match serde_yaml::from_str(&content) {
             Ok(p) => p,
             Err(e) => {
                 warn!("解析偏好设置文件失败: {}, 使用默认值", e);
@@ -143,8 +143,21 @@ impl StatePersistence {
             }
         };
 
-        let mut prefs_guard = self.preferences.write().await;
-        *prefs_guard = Some(prefs.clone());
+        // 计划 G1-S5：把两套旧的 CSV 目录合并成一份（幂等，只在首次生效）
+        let migrated = Preferences::migrate_shared_csv(&mut prefs);
+        if let Some(ref notice) = migrated {
+            info!("[Preferences] {notice}");
+        }
+        {
+            let mut prefs_guard = self.preferences.write().await;
+            *prefs_guard = Some(prefs.clone());
+        }
+        if migrated.is_some() {
+            // 迁移结果写回磁盘，下次启动 csv.outputDir 已非空 → 不再迁移
+            if let Err(e) = self.save_preferences(&prefs).await {
+                warn!("[Preferences] 迁移后的偏好写回失败: {e}");
+            }
+        }
 
         info!("偏好设置已从 {:?} 加载", self.preferences_path);
         Ok(prefs)

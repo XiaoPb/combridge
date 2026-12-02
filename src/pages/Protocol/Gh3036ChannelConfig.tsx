@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Select, Switch, Input, InputNumber, Button, Space, Typography, message, Row, Col, theme, Divider } from 'antd';
-import { FolderOpenOutlined } from '@ant-design/icons';
+import React, { useEffect } from 'react';
+import { Select, Input, Button, Space, Typography, message, Row, Col, theme, Divider } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useGh3036Store } from '../../stores/gh3036Store';
 import { useBleStore } from '../../stores/bleStore';
 import { useConnectedDevices } from '../../hooks/useConnectedDevices';
-import { open } from '@tauri-apps/plugin-dialog';
+import CsvSettingsCard from '../../components/device/parts/CsvSettingsCard';
 import type { BleCharacteristic } from '../../types';
 
 const { Text } = Typography;
@@ -15,12 +14,10 @@ const Gh3036ChannelConfig: React.FC = () => {
   const { token } = theme.useToken();
   const {
     channelConfig,
-    csvConfig,
     loadChannelConfig,
     updateChannelConfig,
     configureTxChannel,
     configureRxChannel,
-    updateCsvConfig,
     setTxCharManuallyEdited,
     setRxCharManuallyEdited,
   } = useGh3036Store();
@@ -28,19 +25,9 @@ const Gh3036ChannelConfig: React.FC = () => {
   const bleDeviceTabs = useBleStore((state) => state.deviceTabs);
   const connectedDevices = useConnectedDevices();
 
-  const [csvEnabled, setCsvEnabled] = useState(csvConfig.enabled);
-  const [csvDir, setCsvDir] = useState(csvConfig.output_dir);
-  const [csvIdleCloseSecs, setCsvIdleCloseSecs] = useState<number>(csvConfig.idle_close_secs);
-
   useEffect(() => {
     loadChannelConfig();
   }, [loadChannelConfig]);
-
-  useEffect(() => {
-    setCsvEnabled(csvConfig.enabled);
-    setCsvDir(csvConfig.output_dir);
-    setCsvIdleCloseSecs(csvConfig.idle_close_secs);
-  }, [csvConfig]);
 
   const serialOptions = connectedDevices
     .filter((d) => d.type === 'serial')
@@ -158,23 +145,6 @@ const Gh3036ChannelConfig: React.FC = () => {
     }
   };
 
-  const handleSelectCsvDir = async () => {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-    });
-    if (selected && typeof selected === 'string') {
-      setCsvDir(selected);
-    }
-  };
-
-  const handleSaveCsvConfig = async () => {
-    const success = await updateCsvConfig(csvEnabled, csvDir, csvIdleCloseSecs);
-    if (success) {
-      message.success(t('gh3036.csvConfigSaved'));
-    }
-  };
-
   const sectionStyle: React.CSSProperties = {
     padding: '12px 16px',
     background: token.colorFillSecondary,
@@ -288,39 +258,8 @@ const Gh3036ChannelConfig: React.FC = () => {
       <Col span={8}>
         <div style={sectionStyle}>
           <div style={labelStyle}>{t('gh3036.csvSave')}</div>
-          <Space orientation="vertical" style={{ width: '100%' }} size={8}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 12 }}>{t('gh3036.enableCsv')}</Text>
-              <Switch size="small" checked={csvEnabled} onChange={setCsvEnabled} />
-            </div>
-            <Space.Compact style={{ width: '100%' }}>
-              <Input
-                size="small"
-                value={csvDir}
-                onChange={(e) => setCsvDir(e.target.value)}
-                placeholder={t('gh3036.outputDir')}
-              />
-              <Button size="small" icon={<FolderOpenOutlined />} onClick={handleSelectCsvDir} />
-            </Space.Compact>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 12 }} title={t('gh3036.idleCloseSecondsHint')}>
-                {t('gh3036.idleCloseSeconds')}
-              </Text>
-              <InputNumber
-                size="small"
-                min={1}
-                max={3600}
-                step={1}
-                precision={0}
-                value={csvIdleCloseSecs}
-                onChange={(value) => setCsvIdleCloseSecs(value ?? 10)}
-                style={{ width: 88 }}
-              />
-            </div>
-            <Button size="small" type="primary" onClick={handleSaveCsvConfig} block>
-              {t('gh3036.saveCsvConfig')}
-            </Button>
-          </Space>
+          {/* 计划 G1-S5：CSV 目录/空闲时长两芯片共用一份配置（决策 D6） */}
+          <CsvSettingsCard chipId="gh3036" />
         </div>
       </Col>
     </Row>

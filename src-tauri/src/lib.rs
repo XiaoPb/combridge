@@ -256,11 +256,8 @@ pub fn run() {
                     let csv_config = {
                         let persistence = persistence_for_bootstrap.read().await;
                         match persistence.load_preferences().await {
-                            Ok(prefs) => gh3036::CsvConfig {
-                                enabled: prefs.gh3036_csv.enabled,
-                                output_dir: prefs.gh3036_csv.output_dir,
-                                idle_close_secs: prefs.gh3036_csv.idle_close_secs,
-                            },
+                            // 计划 G1-S5：两芯片共用一份 CSV 目录配置
+                            Ok(prefs) => prefs.csv.to_gh3036_config(),
                             Err(e) => {
                                 warn!("[GH3036] 读取偏好失败，CSV 退回默认配置: {}", e);
                                 gh3036::CsvConfig::default()
@@ -288,14 +285,15 @@ pub fn run() {
                     };
                     match prefs {
                         Ok(prefs) => {
+                            // 计划 G1-S5：两芯片共用一份 CSV 目录配置
                             // 计划 G1-S3：目录非法只记日志并保留默认配置，不阻塞启动
-                            if let Err(e) = mgr.set_csv_config(prefs.gh3220.to_csv_config()) {
+                            if let Err(e) = mgr.set_csv_config(prefs.csv.to_gh3220_config()) {
                                 warn!("[GH3220] CSV 配置无效，沿用默认值: {}", e);
                             }
                             mgr.set_debug_tcp_enabled(prefs.gh3220.debug_tcp.enabled);
                             info!(
                                 "[GH3220] 偏好已加载: csv={}, debug_tcp={}",
-                                prefs.gh3220.csv.enabled, prefs.gh3220.debug_tcp.enabled
+                                prefs.csv.enabled_gh3220, prefs.gh3220.debug_tcp.enabled
                             );
                         }
                         Err(e) => warn!("[GH3220] 读取偏好失败，使用默认配置: {}", e),
@@ -429,6 +427,7 @@ pub fn run() {
             commands::preferences::update_ble_preferences,
             commands::preferences::update_waveform_preferences,
             commands::preferences::update_gh3036_channel_preferences,
+            commands::preferences::update_csv_preferences,
             commands::preferences::update_gh3036_csv_preferences,
             commands::preferences::update_gh3220_csv_preferences,
             commands::preferences::update_menu_visibility_preferences,

@@ -370,11 +370,20 @@ export interface MenuVisibilityPreferences {
   sidebar: SidebarMenuVisibility;
 }
 
+/** 两芯片共用的 CSV 输出配置（计划 G1-S5 / 决策 D6） */
+export interface SharedCsvPreferences {
+  outputDir: string;
+  idleCloseSecs: number;
+  enabledGh3036: boolean;
+  enabledGh3220: boolean;
+}
+
 export interface Preferences {
   serial: SerialPreferences;
   ble: BlePreferences;
   waveform?: WaveformPreferences;
   gh3036_channel?: Gh3036ChannelPreferences;
+  csv?: SharedCsvPreferences;
   gh3036Csv?: Gh3036CsvPreferences;
   gh3220?: import('../types/gh3220').Gh3220Preferences;
   menuVisibility?: MenuVisibilityPreferences;
@@ -539,6 +548,29 @@ export const preferencesApi = {
       enabled: prefs.enabled,
       outputDir: prefs.outputDir,
       idleCloseSecs: prefs.idleCloseSecs,
+    });
+  },
+
+  /** 读取两芯片共用的 CSV 配置（目录 + 空闲时长 + 各芯片写入开关） */
+  async getCsvPreferences(): Promise<SharedCsvPreferences> {
+    const prefs = await this.get();
+    const csv = prefs.csv;
+    const idleDefault = prefs.gh3036Csv?.idleCloseSecs ?? 10;
+    return {
+      outputDir: csv?.outputDir ?? prefs.gh3036Csv?.outputDir ?? '',
+      idleCloseSecs: csv?.idleCloseSecs ?? idleDefault,
+      enabledGh3036: csv?.enabledGh3036 ?? prefs.gh3036Csv?.enabled ?? true,
+      enabledGh3220: csv?.enabledGh3220 ?? true,
+    };
+  },
+
+  /** 保存共用 CSV 配置；后端会同时同步 GH3036 与 GH3220 两个 manager */
+  async updateCsvPreferences(prefs: SharedCsvPreferences): Promise<void> {
+    await invoke<void>('update_csv_preferences', {
+      outputDir: prefs.outputDir,
+      idleCloseSecs: prefs.idleCloseSecs,
+      enabledGh3036: prefs.enabledGh3036,
+      enabledGh3220: prefs.enabledGh3220,
     });
   },
 

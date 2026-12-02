@@ -197,7 +197,7 @@ const HrRefDeviceDialog: React.FC<HrRefDeviceDialogProps> = ({
 
       <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
         <Button onClick={onCancel} disabled={isMonitoring}>
-          {t('common:close')}
+          {t('common:common.close')}
         </Button>
       </div>
     </Modal>

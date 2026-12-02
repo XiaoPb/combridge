@@ -145,10 +145,10 @@ const Spo2RefPage: React.FC = () => {
               onClick={() => getCurrentWebviewWindow().close()}
               disabled={loading}
             >
-              {t('common:close')}
+              {t('common:common.close')}
             </Button>
             <Button type="primary" onClick={handleConfirm} loading={loading}>
-              {t('common:confirm')}
+              {t('common:common.confirm')}
             </Button>
           </div>
         </div>

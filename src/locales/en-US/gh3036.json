@@ -228,10 +228,7 @@
     "prerequisites": "Prerequisites",
     "prereqThreshold": "Limit config",
     "prereqRegisters": "Register config files",
-    "prereqDir": "Factory working directory",
-    "prereqChipIni": "Chip config ini",
-    "prereqWorkMode": "Work mode",
-    "prereqResult": "Result output"
+    "prereqDir": "Factory working directory"
   },
   "threshold": {
     "title": "Factory Config Generator",

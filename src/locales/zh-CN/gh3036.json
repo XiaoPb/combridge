@@ -228,10 +228,7 @@
     "prerequisites": "接入所需的前置条件",
     "prereqThreshold": "卡控配置",
     "prereqRegisters": "寄存器配置文件",
-    "prereqDir": "产测工作目录",
-    "prereqChipIni": "芯片配置 ini",
-    "prereqWorkMode": "工作模式",
-    "prereqResult": "结果落盘"
+    "prereqDir": "产测工作目录"
   },
   "threshold": {
     "title": "产测配置生成",

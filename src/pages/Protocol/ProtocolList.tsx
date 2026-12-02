@@ -59,7 +59,7 @@ const ProtocolList: React.FC<ProtocolListProps> = ({
       render: (text: string) => <Text code>{text}</Text>,
     },
     {
-      title: t('common:version'),
+      title: t('common:common.version'),
       dataIndex: 'version',
       key: 'version',
       width: 80,
@@ -110,7 +110,7 @@ const ProtocolList: React.FC<ProtocolListProps> = ({
       render: (text: string | null) => text || '-',
     },
     {
-      title: t('common:operation'),
+      title: t('common:common.operation'),
       key: 'actions',
       width: 180,
       render: (_: unknown, record: PluginInfo) => {
@@ -151,8 +151,8 @@ const ProtocolList: React.FC<ProtocolListProps> = ({
                 <Popconfirm
                   title={t('message.confirmUnload')}
                   onConfirm={() => onUnload(record.id)}
-                  okText={t('common:confirm')}
-                  cancelText={t('common:cancel')}
+                  okText={t('common:common.confirm')}
+                  cancelText={t('common:common.cancel')}
                 >
                   <Tooltip title={t('tooltip.unload')}>
                     <Button type="text" size="small" danger icon={<DeleteOutlined />} />

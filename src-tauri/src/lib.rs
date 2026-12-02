@@ -519,6 +519,7 @@ pub fn run() {
             commands::gh3220::gh3220_get_preferences,
             commands::gh3220::gh3220_update_preferences,
             commands::gh3220::gh3220_get_version_types,
+            commands::gh3220::gh3220_read_version,
             commands::gh3220::gh3220_get_command_codes,
             commands::ota::ota_list_protocols,
             commands::ota::ota_validate_package,

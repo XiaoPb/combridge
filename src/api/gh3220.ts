@@ -132,6 +132,11 @@ export const gh3220Api = {
     return invoke<Gh3220NamedValueDto[]>('gh3220_get_version_types');
   },
 
+  /** 单读某一类版本（计划 G2-S2：版本页单项刷新） */
+  readVersion(verType: number): Promise<string> {
+    return invoke<string>('gh3220_read_version', { verType });
+  },
+
   getCommandCodes(): Promise<Gh3220CommandCodeDto[]> {
     return invoke<Gh3220CommandCodeDto[]>('gh3220_get_command_codes');
   },

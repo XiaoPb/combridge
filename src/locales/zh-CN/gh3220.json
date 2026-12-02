@@ -223,7 +223,8 @@
       "chipDesc": "芯片型号与版本号",
       "drv": "驱动库版本",
       "drvDesc": "驱动库构建信息"
-    }
+    },
+    "catalogFallback": "版本类型目录来自后端失败，已回退到内置常量（数值与协议库一致）"
   },
   "monitor": {
     "statusTitle": "运行状态",

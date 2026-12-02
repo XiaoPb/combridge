@@ -572,8 +572,18 @@ impl Gh3220Manager {
         self.session()?.send(&frame).await
     }
 
-    pub async fn device_info(&self) -> Result<Gh3220DeviceInfo, Gh3220Error> {
+    /// 单读某一类版本（计划 G2-S2）。
+    ///
+    /// 版本页的「单项刷新」用它，避免为了读一项而重复 `device_info()` 的
+    /// 4 次版本读取 + MAX_LEN + OPENED_FUNC + CONN_STATUS 共 7 条命令。
+    pub async fn read_version(&self, ver_type: u8) -> Result<String, Gh3220Error> {
         let session = self.session()?;
+        let resp = session.request(command::GET_VER, vec![ver_type]).await?;
+        let (_, text) = cmd::parse_version(&resp.payload)?;
+        Ok(text)
+    }
+
+    pub async fn device_info(&self) -> Result<Gh3220DeviceInfo, Gh3220Error> {        let session = self.session()?;
 
         let mut versions = [String::new(), String::new(), String::new(), String::new()];
         for (idx, ty) in [

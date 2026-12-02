@@ -281,6 +281,59 @@ pub async fn gh3220_get_version_types() -> Vec<Gh3220NamedValueDto> {
     ]
 }
 
+/// 单读某一类版本（计划 G2-S2：版本页的「单项刷新」入口）。
+#[tauri::command]
+pub async fn gh3220_read_version(
+    ver_type: u8,
+    manager: State<'_, Gh3220ManagerRef>,
+) -> Result<String, ErrorResponse> {
+    manager.inner().read_version(ver_type).await.map_err(|e| {
+        crate::error::ComBridgeError::protocol(e.to_string()).to_error_response()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 计划 G2-S1（P0-3）：版本类型目录必须与协议库逐项一致。
+    ///
+    /// 修复前这里手工编成了 demo=0x02 / virtual_reg=0x03 / … / protocol=0x05 …
+    /// 与 `gh_uprotocol::ver_type` 完全不同，导致版本页下拉永远匹配不到表格行，
+    /// 且按目录读版本会全部失败。
+    #[tokio::test]
+    async fn version_type_catalog_matches_protocol_library() {
+        use gh_uprotocol::ver_type as v;
+        let dto = gh3220_get_version_types().await;
+
+        let pairs: Vec<(&str, u8, u8)> = vec![
+            ("fw", dto[0].value, v::FW),
+            ("demo", dto[1].value, v::DEMO),
+            ("virtual_reg", dto[2].value, v::VIRTUAL_REG),
+            ("bootloader", dto[3].value, v::BOOTLOADER),
+            ("protocol", dto[4].value, v::PROTOCOL),
+            ("func_support", dto[5].value, v::FUNC_SUPPORT),
+            ("drv", dto[6].value, v::DRV),
+            ("chip", dto[7].value, v::CHIP),
+            ("algo", dto[8].value, v::ALGO),
+        ];
+        for (key, actual, expected) in pairs {
+            assert_eq!(actual, expected, "{key} 的 ver_type 与协议库不一致");
+        }
+        assert_eq!(dto.len(), 9, "版本类型应为 9 项");
+    }
+
+    /// 目录 key 不能重复（前端用它做 i18n 与表格 key）
+    #[tokio::test]
+    async fn version_type_keys_are_unique() {
+        let dto = gh3220_get_version_types().await;
+        let mut keys: Vec<&str> = dto.iter().map(|d| d.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), dto.len());
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct Gh3220CommandCodeDto {
     pub key: &'static str,

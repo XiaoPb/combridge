@@ -223,7 +223,8 @@
       "chipDesc": "Chip model and version",
       "drv": "Driver",
       "drvDesc": "Driver library build info"
-    }
+    },
+    "catalogFallback": "Failed to load the version catalog from the backend; using the built-in table (values match the protocol library)"
   },
   "monitor": {
     "statusTitle": "Run Status",

@@ -155,61 +155,59 @@ export interface Gh3220NamedValueDto {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 产测（计划 G5）                                                              */
+/* 产测（S7：结构与 GH3036 一致）                                               */
 /* -------------------------------------------------------------------------- */
 
-export interface Gh3220FactoryChannelResult {
-  channelIndex: number;
-  value: number | null;
-  pass: boolean;
-  thresholdDisplay: string;
-  operator: string;
-  thresholdValue: number | null;
-  thresholdRange: [number, number] | null;
-  description: string | null;
+/** 计算模式：mcu = 芯片侧算，app = 宿主侧算 */
+export type FactoryComputeMode = 'mcu' | 'app';
+
+/** 单通道测量（与 GH3036 的 ChannelMeasurement 同构） */
+export interface FactoryChannelMeasurement {
+  computedValue: number | null;
+  deviceValue: number | null;
 }
 
-export interface Gh3220FactoryStepResult {
-  name: string;
-  kind: string;
-  enabled: boolean;
-  pass: boolean;
+/** 单步执行结果 */
+export interface Gh3220StepResult {
+  step: string;
+  success: boolean;
   message: string;
-  unit: string | null;
-  samples: number;
-  channels: Gh3220FactoryChannelResult[];
+  data: (number | null)[];
+  timestamp: number;
 }
 
 export type Gh3220FactoryStatus =
   | 'idle'
   | 'running'
+  | 'waiting_for_environment_switch'
   | 'completed'
   | 'failed'
   | 'stopped';
 
+/** 一轮产测结果（字段与 GH3036 的 FactoryTestResult 一一对应） */
 export interface Gh3220FactoryResult {
-  chip: string;
-  project: string;
-  overall: string;
-  errorCode: string | null;
-  errorMessage: string | null;
-  startedAtMs: number;
-  finishedAtMs: number;
+  chipInitStatus: number;
+  /** GH3220 暂无 UID 读取手段（E4）：恒为空，不参与 PASS/FAIL */
+  uuid: number[];
+  computeMode: FactoryComputeMode;
+  baseNoise: FactoryChannelMeasurement[];
+  ppgNoise: FactoryChannelMeasurement[];
+  lpctr: FactoryChannelMeasurement[];
+  lplctr: FactoryChannelMeasurement[];
+  overallResult: string;
+  timestamp: number;
   deviceInfo: string;
-  fwVersion: string;
-  chipVersion: string;
-  openedFunc: number;
-  /** 计划 D2：GH3220 暂无 UID 读取手段，恒为空串 */
-  chipUid: string;
-  steps: Gh3220FactoryStepResult[];
+  errorCode: string;
+  projectName: string;
   csvPath: string | null;
+  steps: Gh3220StepResult[];
+  /** 占位/跳过的项说明 */
+  notes: string[];
 }
 
 export interface Gh3220FactoryProgress {
   status: Gh3220FactoryStatus;
-  current: string;
-  index: number;
-  total: number;
+  currentStep: string;
   progress: number;
   message: string;
 }
@@ -218,13 +216,10 @@ export interface Gh3220ValidateReport {
   project: string | null;
   totalTests: number;
   enabledTests: number;
-  iniPath: string | null;
-  iniSummary: string | null;
-  iniTables: string[];
-  iniWarnings: string[];
+  /** 每个测项匹配到的配置文件 */
+  resolvedFiles: string[];
   errors: string[];
 }
-
 export interface Gh3220CommandCodeDto {
   key: string;
   cmd: number;

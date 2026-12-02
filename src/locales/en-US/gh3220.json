@@ -488,7 +488,24 @@
       "value": "Measured",
       "threshold": "Criterion",
       "result": "Result"
-    }
+    },
+    "configDir": "Test config directory",
+    "selectDir": "Select folder",
+    "resolvedFiles": "Test items and files",
+    "testItem": "Test item",
+    "configFile": "Config file",
+    "continue": "Continue",
+    "continueRequested": "Continued",
+    "pickInputsFirst": "Select the threshold YAML and the test config directory",
+    "envSwitchTitle": "Switch the test environment",
+    "envSwitchHint": "Noise tests finished; CTR tests need a reflective surface. Switch, then click Continue.",
+    "computeMode": "Compute mode",
+    "chipInitStatus": "Chip init status",
+    "colChannel": "Channel",
+    "colValue": "Value",
+    "channelsWithData": "channels with data",
+    "chipUidReserved": "— (not readable on GH3220 yet; reserved and not judged)",
+    "runDuration": "Duration"
   },
   "switchChip": "Switch chip",
   "tabsLabel": "Device tabs"

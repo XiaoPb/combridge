@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Card, Collapse, Descriptions, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
@@ -6,185 +6,212 @@ import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
 
-/**
- * 产测结果面板（计划 G5-S1，两芯片共用）。
- *
- * 输入统一为 `FactoryRunResult` 形状：GH3220 后端直接产出；GH3036 由
- * `adaptGh3036Result` 把旧的 `FactoryTestResult` 映射过来，因此抽取本组件
- * 不改变 GH3036 的产测页行为。
- */
-export interface FactoryChannelRow {
-  channel: number;
-  value: number | null;
-  threshold: string;
-  pass: boolean;
-  description?: string | null;
+/** 单通道测量（与后端 ChannelMeasurement 同构） */
+export interface ChannelMeasurement {
+  computedValue: number | null;
+  deviceValue: number | null;
 }
 
-export interface FactoryStepRow {
-  name: string;
-  kind?: string;
-  enabled: boolean;
-  pass: boolean;
-  message: string;
-  unit?: string | null;
-  samples?: number;
-  channels: FactoryChannelRow[];
-}
-
+/** 面板输入：与 GH3036 / GH3220 的产测结果同构 */
 export interface FactoryResultModel {
-  overall: string;
-  errorCode?: string | null;
-  errorMessage?: string | null;
-  deviceInfo: string;
-  fwVersion?: string;
-  chipVersion?: string;
-  /** GH3220 暂无 UID：为空时显示「暂不支持（预留）」且不判失败 */
-  chipUid?: string;
-  steps: FactoryStepRow[];
+  overallResult: string;
+  errorCode?: string;
+  computeMode?: 'mcu' | 'app';
+  chipInitStatus?: number;
+  /** GH3220 恒为空（预留），GH3036 为 eFuse UID */
+  uuid?: number[];
+  deviceInfo?: string;
+  /** 四个测量测项的通道数据 */
+  measurements: Partial<Record<MeasureKey, ChannelMeasurement[]>>;
+  steps?: { step: string; success: boolean; message: string }[];
+  notes?: string[];
+  csvPath?: string | null;
 }
 
+export type MeasureKey = 'base_noise' | 'ppg_noise' | 'lpctr' | 'lplctr';
+
+const MEASURE_KEYS: MeasureKey[] = ['base_noise', 'ppg_noise', 'lpctr', 'lplctr'];
+
+/** 面板展示的测项顺序（与 GH3036 流程一致） */
+const STEP_ORDER = [
+  'prepare',
+  'chip_init',
+  'uuid',
+  'base_noise',
+  'ppg_noise',
+  'lpctr',
+  'environment_switch',
+  'lplctr',
+  'cleanup',
+] as const;
+
+function formatMeasurement(m: ChannelMeasurement): string {
+  const value = m.computedValue ?? m.deviceValue;
+  if (value === null || value === undefined) return '';
+  if (!Number.isFinite(value)) return '';
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
+}
+
+function uuidToHex(uuid: number[] | undefined): string {
+  if (!uuid || uuid.length === 0) return '';
+  return uuid.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('');
+}
+
+/**
+ * 产测结果面板（S7，两芯片共用）。
+ *
+ * 与 GH3036 一致地展示：overall_result / error_code / compute_mode /
+ * chip_init_status / uuid / 四个测项逐通道数值。
+ */
 export const FactoryResultPanel: React.FC<{
   result: FactoryResultModel | null;
   ns: string;
-  /** 是否显示 chip_uid 行（两芯片都显示，GH3220 会显示预留说明） */
-  showChipUid?: boolean;
-}> = ({ result, ns, showChipUid = true }) => {
+  /** 芯片是否支持 UID（GH3220 不支持，显示「预留」） */
+  supportsUid: boolean;
+}> = ({ result, ns, supportsUid }) => {
   const { t: tRoot } = useTranslation();
   const t = (key: string, options?: Record<string, unknown>) =>
     tRoot(key, { ns, defaultValue: key, ...options });
 
-  const overall = result?.overall ?? '--';
-  const overallPass = overall.toUpperCase() === 'PASS';
-
-  const channelColumns: ColumnsType<FactoryChannelRow> = useMemo(
-    () => [
-      {
-        title: t('factory.resultCols.channel', { defaultValue: 'CH / 字段' }),
-        dataIndex: 'channel',
-        width: 100,
-        render: (channel: number) => <Text code>CH{channel}</Text>,
-      },
-      {
-        title: t('factory.resultCols.value', { defaultValue: '实测值' }),
-        dataIndex: 'value',
-        render: (value: number | null, record: FactoryChannelRow & { unit?: string }) =>
-          value === null ? '--' : `${trimNumber(value)}${record.unit ?? ''}`,
-      },
-      {
-        title: t('factory.resultCols.threshold', { defaultValue: '判定条件' }),
-        dataIndex: 'threshold',
-        render: (threshold: string) => <Text type="secondary">{threshold}</Text>,
-      },
-      {
-        title: t('factory.resultCols.result', { defaultValue: '结论' }),
-        dataIndex: 'pass',
-        width: 100,
-        render: (pass: boolean) =>
-          pass ? (
-            <Tag color="success" icon={<CheckCircleOutlined />}>
-              PASS
-            </Tag>
-          ) : (
-            <Tag color="error" icon={<CloseCircleOutlined />}>
-              FAIL
-            </Tag>
-          ),
-      },
-    ],
-    [t]
-  );
+  const columns: ColumnsType<{ channel: number; value: string }> = [
+    {
+      title: t('factory.colChannel'),
+      dataIndex: 'channel',
+      width: 80,
+      render: (channel: number) => <Text code>CH{channel}</Text>,
+    },
+    {
+      title: t('factory.colValue'),
+      dataIndex: 'value',
+      render: (value: string) => value || <Text type="secondary">--</Text>,
+    },
+  ];
 
   if (!result) {
     return (
-      <Card size="small" title={t('factory.resultTitle', { defaultValue: '产测结果' })}>
-        <Text type="secondary">{t('factory.resultEmpty', { defaultValue: '尚未执行产测' })}</Text>
+      <Card size="small" title={t('factory.resultTitle')}>
+        <Text type="secondary">{t('factory.resultEmpty')}</Text>
       </Card>
     );
   }
+
+  const pass = result.overallResult?.toUpperCase() === 'PASS';
+  const uuid = uuidToHex(result.uuid);
+  const orderedSteps = [...(result.steps ?? [])].sort(
+    (a, b) =>
+      STEP_ORDER.indexOf(a.step as (typeof STEP_ORDER)[number]) -
+      STEP_ORDER.indexOf(b.step as (typeof STEP_ORDER)[number])
+  );
 
   return (
     <Card
       size="small"
       title={
         <Space size={8}>
-          <span>{t('factory.resultTitle', { defaultValue: '产测结果' })}</span>
-          <Tag color={overallPass ? 'success' : 'error'}>{overall}</Tag>
+          <span>{t('factory.resultTitle')}</span>
+          <Tag color={pass ? 'success' : 'error'}>{result.overallResult || '--'}</Tag>
         </Space>
       }
     >
       <Descriptions size="small" column={2} bordered style={{ marginBottom: 8 }}>
-        <Descriptions.Item label={t('factory.deviceInfo', { defaultValue: '设备信息' })} span={2}>
-          <Text code>{result.deviceInfo || '--'}</Text>
+        {result.deviceInfo && (
+          <Descriptions.Item label={t('factory.deviceInfo')} span={2}>
+            <Text code>{result.deviceInfo}</Text>
+          </Descriptions.Item>
+        )}
+        <Descriptions.Item label={t('factory.computeMode')}>
+          <Tag>{result.computeMode ?? 'app'}</Tag>
         </Descriptions.Item>
-        {result.fwVersion && (
-          <Descriptions.Item label={t('factory.fwVersion', { defaultValue: '固件版本' })}>
-            {result.fwVersion}
-          </Descriptions.Item>
-        )}
-        {result.chipVersion && (
-          <Descriptions.Item label={t('factory.chipVersion', { defaultValue: '芯片版本' })}>
-            {result.chipVersion}
-          </Descriptions.Item>
-        )}
+        <Descriptions.Item label={t('factory.chipInitStatus')}>
+          {result.chipInitStatus ?? '--'}
+        </Descriptions.Item>
+        <Descriptions.Item label="CHIP UID" span={2}>
+          {uuid ? (
+            <Text code>{uuid}</Text>
+          ) : (
+            <Text type="secondary">
+              {supportsUid ? '--' : t('factory.chipUidReserved')}
+            </Text>
+          )}
+        </Descriptions.Item>
         {result.errorCode && (
-          <Descriptions.Item label={t('factory.errorCode', { defaultValue: '错误码' })}>
+          <Descriptions.Item label={t('factory.errorCode')} span={2}>
             <Text type="danger">{result.errorCode}</Text>
           </Descriptions.Item>
         )}
-        {showChipUid && (
-          <Descriptions.Item label="CHIP UID">
-            {result.chipUid ? (
-              <Text code>{result.chipUid}</Text>
-            ) : (
-              <Text type="secondary">{t('factory.chipUidUnavailable')}</Text>
-            )}
+        {result.csvPath && (
+          <Descriptions.Item label={t('factory.resultCsv')} span={2}>
+            <Text copyable={{ text: result.csvPath }} code style={{ fontSize: 12 }}>
+              {result.csvPath}
+            </Text>
           </Descriptions.Item>
         )}
       </Descriptions>
 
-      {result.errorMessage && (
-        <Text type="danger" style={{ display: 'block', marginBottom: 8 }}>
-          {result.errorMessage}
-        </Text>
+      {result.notes && result.notes.length > 0 && (
+        <ul style={{ margin: '0 0 8px 16px', padding: 0 }}>
+          {result.notes.map((note) => (
+            <li key={note}>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {note}
+              </Text>
+            </li>
+          ))}
+        </ul>
       )}
 
       <Collapse
         size="small"
-        items={result.steps.map((step, index) => ({
-          key: `${step.name}-${index}`,
-          label: (
-            <Space size={8}>
-              <Tag color={step.pass ? 'success' : 'error'}>{step.pass ? 'PASS' : 'FAIL'}</Tag>
-              <Text strong>{step.name}</Text>
-              {step.kind && <Tag>{step.kind}</Tag>}
-              {!step.enabled && <Tag color="default">{t('factory.disabled', { defaultValue: '未启用' })}</Tag>}
-              <Text type="secondary">{step.message}</Text>
-            </Space>
-          ),
-          children:
-            step.channels.length > 0 ? (
-              <Table<FactoryChannelRow>
-                columns={channelColumns}
-                dataSource={step.channels.map((c) => ({ ...c, unit: step.unit ?? '' }))}
-                rowKey="channel"
-                size="small"
-                pagination={false}
-              />
-            ) : (
-              <Text type="secondary">{step.message}</Text>
+        defaultActiveKey={MEASURE_KEYS}
+        items={[
+          ...orderedSteps.map((step, index) => ({
+            key: `step-${step.step}-${index}`,
+            label: (
+              <Space size={8}>
+                <Tag color={step.success ? 'success' : 'error'} icon={
+                  step.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />
+                }>
+                  {step.success ? 'PASS' : 'FAIL'}
+                </Tag>
+                <Text strong>{step.step}</Text>
+                <Text type="secondary">{step.message}</Text>
+              </Space>
             ),
-        }))}
+            children: <Text type="secondary">{step.message}</Text>,
+          })),
+          ...MEASURE_KEYS.filter((key) => (result.measurements[key] ?? []).length > 0).map(
+            (key) => {
+              const data = (result.measurements[key] ?? []).map((m, index) => ({
+                channel: index,
+                value: formatMeasurement(m),
+              }));
+              const measured = data.filter((d) => d.value !== '').length;
+              return {
+                key: `measure-${key}`,
+                label: (
+                  <Space size={8}>
+                    <Text strong>{key}</Text>
+                    <Text type="secondary">
+                      {measured}/{data.length} {t('factory.channelsWithData')}
+                    </Text>
+                  </Space>
+                ),
+                children: (
+                  <Table
+                    columns={columns}
+                    dataSource={data}
+                    rowKey="channel"
+                    size="small"
+                    pagination={false}
+                  />
+                ),
+              };
+            }
+          ),
+        ]}
       />
     </Card>
   );
 };
-
-/** 去掉多余的浮点尾零 */
-export function trimNumber(value: number): string {
-  if (!Number.isFinite(value)) return '--';
-  if (Number.isInteger(value)) return String(value);
-  return String(Math.round(value * 1000) / 1000);
-}
 
 export default FactoryResultPanel;

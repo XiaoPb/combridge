@@ -168,6 +168,7 @@ describe('V3 命令目录一致性', () => {
       'parseIni',
       'factoryTestStart',
       'factoryTestStop',
+      'factoryTestContinue',
       'factoryTestStatus',
       'factoryTestGetResult',
     ]);

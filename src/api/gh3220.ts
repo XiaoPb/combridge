@@ -143,35 +143,41 @@ export const gh3220Api = {
   getCommandCodes(): Promise<Gh3220CommandCodeDto[]> {
     return invoke<Gh3220CommandCodeDto[]>('gh3220_get_command_codes');
   },
+  /* ----------------------------- 产测（S7） ----------------------------- */
 
-  /* ----------------------------- 产测（G5） ----------------------------- */
-
+  /** 校验卡控 YAML + 各测项 ini 是否齐备（只读） */
   factoryTestValidateConfig(
     configPath: string,
-    iniPath?: string | null
+    configDir: string
   ): Promise<Gh3220ValidateReport> {
     return invoke<Gh3220ValidateReport>('gh3220_factory_test_validate_config', {
       configPath,
-      iniPath: iniPath ?? null,
+      configDir,
     });
   },
 
+  /** 解析单个 ini 并返回摘要（只读，预览用） */
   parseIni(path: string): Promise<Gh3220ValidateReport> {
     return invoke<Gh3220ValidateReport>('gh3220_parse_ini', { path });
   },
 
   factoryTestStart(
     configPath: string,
-    iniPath?: string | null
+    configDir: string
   ): Promise<Gh3220FactoryResult> {
     return invoke<Gh3220FactoryResult>('gh3220_factory_test_start', {
       configPath,
-      iniPath: iniPath ?? null,
+      configDir,
     });
   },
 
   factoryTestStop(): Promise<void> {
     return invoke<void>('gh3220_factory_test_stop');
+  },
+
+  /** 确认已切换测试环境，继续（对应 GH3036 的 environment_switch 等待点） */
+  factoryTestContinue(): Promise<void> {
+    return invoke<void>('gh3220_factory_test_continue');
   },
 
   factoryTestStatus(): Promise<Gh3220FactoryProgress> {

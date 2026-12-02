@@ -488,7 +488,24 @@
       "value": "实测值",
       "threshold": "判定条件",
       "result": "结论"
-    }
+    },
+    "configDir": "测试配置目录",
+    "selectDir": "选择目录",
+    "resolvedFiles": "测项与配置文件",
+    "testItem": "测项",
+    "configFile": "配置文件",
+    "continue": "继续",
+    "continueRequested": "已继续",
+    "pickInputsFirst": "请选择卡控配置（YAML）与测试配置目录",
+    "envSwitchTitle": "请切换测试环境",
+    "envSwitchHint": "噪声测试已完成，CTR 测试需要反射面。切换后点击「继续」。",
+    "computeMode": "计算模式",
+    "chipInitStatus": "芯片初始化状态",
+    "colChannel": "通道",
+    "colValue": "数值",
+    "channelsWithData": "个通道有数据",
+    "chipUidReserved": "—（GH3220 暂不支持读取，预留且不参与判定）",
+    "runDuration": "耗时"
   },
   "switchChip": "切换芯片",
   "tabsLabel": "设备页签"

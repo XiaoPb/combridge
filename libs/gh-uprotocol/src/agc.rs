@@ -2,7 +2,7 @@
 //!
 //! `Record::agc[i]` 原样承载设备上报的 `punFrameAgcInfo[i]`（`chnl × 4B`，
 //! 见 `docs/protocols/gh3220/uprotocol-reference.md` 5.2 节与 9.4 节）。
-//! 每个 u32 的位域（厂商定义）：
+//! 每个 u32 的位域（**依据厂商《工具使用指南》「调光信息各个参数对应」**）：
 //!
 //! ```text
 //! [3:0]    Gain        TIA 增益档，查表得增益电阻 (kΩ)
@@ -10,20 +10,31 @@
 //! [7:6]    Res         保留
 //! [15:8]   Drv0        驱动 0 原始值 (0..=255)
 //! [23:16]  Drv1        驱动 1 原始值 (0..=255)
-//! [31:24]  Res         保留（bit31 可能另含 DC 标志，按保留处理并保留原值）
+//! [31:24]  Res         保留
 //! ```
 //!
-//! 实际电流：`DRV / 255 × 200 mA`。
+//! 实际电流：`DRV(0/1) 电流 / 255 × 200 mA`。
 //!
 //! 本模块**只做解码**，不改变任何字节布局，可被 CSV、波形、产测共同复用。
 
 /// 驱动满量程电流（mA）：`Drv = 255` 时对应 200 mA
+///
+/// 出处：厂商《(GH)M3x2x_EVK 工具使用指南》——「实际电流 = DRV(0/1) 电流 /
+/// 255 * 200mA」。
+///
+/// 注意：UProtocol 的 `Record` **不携带**驱动满量程编码字段。GH3220 产测里
+/// 若要按真实 mA 判定，需在卡控 YAML 显式配置 `compute.led_current_ma`
+/// （GH3220 的 `choose_led_current` 优先用配置值）。
 pub const DRV_FULL_SCALE_MA: f32 = 200.0;
 
 /// 各增益档对应的 TIA 增益电阻（kΩ）
 ///
-/// 注意档位**不是等比**（0→4 步进 25，4→5 跳到 250，6 以后步进 250），
-/// 必须查表，不能按公式推算。
+/// 出处：厂商《(GH)M3x2x_EVK 工具使用指南》「RXX_TIA_GAIN 对应的增益电阻」表，
+/// 逐项一致（0→10、1→25、2→50、3→75、4→100、5→250、6→500、7→750、8→1000、
+/// 9→1250、10→1500、11→1750、12→2000）。
+///
+/// 档位**不是等比**（0→4 步进 25，4→5 跳到 250，6 以后步进 250），
+/// 必须查表，不能按公式推算。13..=15 未定义，`tia_gain_kohm()` 返回 `None`。
 const TIA_GAIN_KOHM: [u16; 13] = [10, 25, 50, 75, 100, 250, 500, 750, 1000, 1250, 1500, 1750, 2000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +148,52 @@ mod tests {
             let info = AgcInfo::parse(word(gain as u8, 0, 0, 0, 0, 0));
             assert_eq!(info.tia_gain_kohm(), Some(*kohm), "gain={gain}");
         }
+    }
+
+    /// 与厂商《工具使用指南》「RXX_TIA_GAIN 对应的增益电阻」表逐项对照。
+    ///
+    /// 这张表**不是等比数列**（100→250 是跳变），必须原样硬编码；
+    /// 若有人「优化」成公式，这个测试会失败。
+    #[test]
+    fn gain_table_matches_vendor_reference() {
+        // 出处逐行抄录，独立于被测常量，避免同义反复
+        const VENDOR_DOC: [(u8, u16); 13] = [
+            (0, 10),
+            (1, 25),
+            (2, 50),
+            (3, 75),
+            (4, 100),
+            (5, 250),
+            (6, 500),
+            (7, 750),
+            (8, 1000),
+            (9, 1250),
+            (10, 1500),
+            (11, 1750),
+            (12, 2000),
+        ];
+        assert_eq!(VENDOR_DOC.len(), TIA_GAIN_KOHM.len());
+        for (gain, kohm) in VENDOR_DOC {
+            assert_eq!(
+                TIA_GAIN_KOHM[gain as usize], kohm,
+                "gain={gain} 与厂商文档不一致"
+            );
+        }
+    }
+
+    /// 文档写明「实际电流 = DRV(0/1) 电流 / 255 * 200mA」
+    #[test]
+    fn drv_current_matches_vendor_formula() {
+        // 逐点验算 drv/255*200，而不是反过来用被测函数推期望值
+        for raw in [0u8, 1, 51, 102, 153, 204, 255] {
+            let expected = raw as f64 / 255.0 * 200.0;
+            let actual = drv_raw_to_ma(raw) as f64;
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "raw={raw}: 期望 {expected}, 实际 {actual}"
+            );
+        }
+        assert!((drv_raw_to_ma(255) - 200.0).abs() < 1e-6, "满量程应为 200mA");
     }
 
     #[test]

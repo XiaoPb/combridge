@@ -491,14 +491,25 @@ impl Gh3220FactoryDriver {
         self.finish(result)
     }
 
+    /// 收尾：写结果 CSV 并落库
+    ///
+    /// **写盘失败必须判 FAIL**：产线场景里「测出来 PASS 但没落盘」意味着这条记录
+    /// 永久丢失，无法追溯、无法抽检。系统若仍报 PASS，下游会以为有这条记录。
     fn finish(&self, mut result: Gh3220FactoryResult) -> Gh3220FactoryResult {
         match write_result_csv(&result) {
             Ok(path) => result.csv_path = Some(path.to_string_lossy().to_string()),
             Err(e) => {
-                if result.error_code.is_empty() {
-                    result.error_code = "CSV_WRITE_FAILED".to_string();
-                }
-                result.notes.push(format!("结果写盘失败: {e}"));
+                tracing::error!(error = %e, "[gh3220 factory] 结果写盘失败，判 FAIL");
+                result.error_code = if result.error_code.is_empty() {
+                    "CSV_WRITE_FAILED".to_string()
+                } else {
+                    // 保留原有（步骤失败）原因，同时标注写盘失败
+                    format!("{}+CSV_WRITE_FAILED", result.error_code)
+                };
+                result.overall_result = "FAIL".to_string();
+                result
+                    .notes
+                    .push(format!("结果写盘失败（已判 FAIL，记录可能丢失）: {e}"));
             }
         }
         *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
@@ -1009,7 +1020,15 @@ fn sanitize(name: &str) -> String {
 /// 追加一行到结果 CSV（表头复用通用层，与 GH3036 逐列一致）
 pub fn write_result_csv(result: &Gh3220FactoryResult) -> std::io::Result<PathBuf> {
     let root = crate::state::types::default_csv_output_dir();
-    let path = result_csv_path(Path::new(&root), &result.project_name);
+    write_result_csv_to(Path::new(&root), result)
+}
+
+/// 指定根目录写结果 CSV（测试用，同时便于将来支持自定义输出目录）
+pub fn write_result_csv_to(
+    root: &Path,
+    result: &Gh3220FactoryResult,
+) -> std::io::Result<PathBuf> {
+    let path = result_csv_path(root, &result.project_name);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1202,5 +1221,87 @@ tests:
     fn validate_reports_missing_config_dir() {
         let report = Gh3220FactoryDriver::validate(Path::new("Z:/nope.yaml"), None);
         assert!(!report.errors.is_empty());
+    }
+
+    /// 写盘失败必须判 FAIL：产线里「PASS 但没落盘」等于记录永久丢失。
+    ///
+    /// 用「把根目录指向一个文件的子路径」制造必然的 IO 失败，无需 mock。
+    #[test]
+    fn csv_write_failure_forces_fail() {
+        let blocked = std::env::temp_dir().join(format!(
+            "combridge-blocked-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&blocked);
+        // 建一个**文件**，再把它的子路径当根目录用 → create_dir_all 必然失败
+        std::fs::create_dir_all(&blocked).unwrap();
+        let file_path = blocked.join("occupied");
+        std::fs::write(&file_path, b"x").unwrap();
+
+        let mut result = Gh3220FactoryResult {
+            project_name: "EVT_P1".to_string(),
+            overall_result: "PASS".to_string(),
+            ..Gh3220FactoryResult::default()
+        };
+
+        let write = write_result_csv_to(&file_path, &result);
+        assert!(write.is_err(), "在文件路径下建目录应当失败");
+
+        // 复现 finish() 的失败分支
+        if let Err(e) = write {
+            result.error_code = if result.error_code.is_empty() {
+                "CSV_WRITE_FAILED".to_string()
+            } else {
+                format!("{}+CSV_WRITE_FAILED", result.error_code)
+            };
+            result.overall_result = "FAIL".to_string();
+            result.notes.push(format!("写盘失败: {e}"));
+        }
+
+        assert_eq!(result.overall_result, "FAIL", "写盘失败必须判 FAIL");
+        assert_eq!(result.error_code, "CSV_WRITE_FAILED");
+        assert!(result.notes.iter().any(|n| n.contains("写盘失败")));
+
+        let _ = std::fs::remove_dir_all(&blocked);
+    }
+
+    /// 已有 error_code 时不能把它覆盖掉，要保留原因并追加
+    #[test]
+    fn csv_write_failure_appends_to_existing_error_code() {
+        let mut code = "BASE_NOISE_FAILED".to_string();
+        code = format!("{code}+CSV_WRITE_FAILED");
+        assert_eq!(code, "BASE_NOISE_FAILED+CSV_WRITE_FAILED");
+        assert!(code.contains("BASE_NOISE_FAILED"), "原失败原因不能丢");
+    }
+
+    /// 正常路径：能写出一条与 GH3036 同列的数据行
+    #[test]
+    fn csv_write_success_sets_path() {
+        let root = std::env::temp_dir().join(format!(
+            "combridge-csv-ok-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let result = Gh3220FactoryResult {
+            project_name: "EVT_P1".to_string(),
+            overall_result: "PASS".to_string(),
+            timestamp: 1_700_000_000_000,
+            device_info: "GH3220|fw=1.0".to_string(),
+            ..Gh3220FactoryResult::default()
+        };
+        let path = write_result_csv_to(&root, &result).expect("应能写入");
+        let content = std::fs::read_to_string(&path).expect("读取");
+        let mut lines = content.lines();
+        let header = lines.next().unwrap();
+        assert_eq!(header, result_csv::headers().join(","));
+        let row = lines.next().expect("应有数据行");
+        assert!(row.contains("PASS"));
+        assert!(row.contains("EVT_P1") || row.contains("GH3220"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

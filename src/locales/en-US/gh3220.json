@@ -142,8 +142,8 @@
       "mode": "Work mode",
       "start": "Start",
       "stop": "Stop",
-      "startSuccess": "Capture started with the selected functions",
-      "stopSuccess": "Capture stopped"
+      "startSuccess": "Sampling started with the selected functions",
+      "stopSuccess": "Sampling stopped"
     },
     "advanced": {
       "title": "Advanced (numeric details / raw frame, all with defaults)",
@@ -182,8 +182,8 @@
       "start": "Start sampling (START)",
       "stop": "Stop sampling (STOP)",
       "switchSlotFunc": "Switch slot function",
-      "captureStart": "Start capture (CSV/waveform)",
-      "captureStop": "Stop capture",
+      "captureStart": "Start sampling and record (CSV/waveform)",
+      "captureStop": "Stop sampling",
       "regRead": "Read registers",
       "regWrite": "Write registers",
       "loadRegList": "Load register list",
@@ -321,10 +321,10 @@
     "autoStop": "Send STOP on stop",
     "channels": "Channels override",
     "auto": "Auto",
-    "start": "Start capture",
-    "stop": "Stop capture",
+    "start": "Start sampling",
+    "stop": "Stop sampling",
     "refresh": "Refresh",
-    "active": "Active",
+    "active": "Sampling",
     "records": "Records",
     "csvEnabled": "Write CSV",
     "channelsUsed": "Channels",
@@ -359,9 +359,9 @@
       "frame": "Frame"
     },
     "empty": "No records",
-    "started": "Capture started",
-    "stopped": "Capture stopped",
-    "startFailed": "Failed to start capture",
+    "started": "Sampling started",
+    "stopped": "Sampling stopped",
+    "startFailed": "Failed to start sampling",
     "maskRequired": "Select at least one function"
   },
   "events": {

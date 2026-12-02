@@ -142,8 +142,8 @@
       "mode": "工作模式",
       "start": "启动",
       "stop": "停止",
-      "startSuccess": "已按所选功能启动采集",
-      "stopSuccess": "采集已停止"
+      "startSuccess": "已按所选功能开始采样",
+      "stopSuccess": "采样已停止"
     },
     "advanced": {
       "title": "高级（数值细节 / 原始帧，均有默认值）",
@@ -182,8 +182,8 @@
       "start": "启动采样 START",
       "stop": "停止采样 STOP",
       "switchSlotFunc": "槽位功能开关",
-      "captureStart": "开始采集（含 CSV/波形）",
-      "captureStop": "停止采集",
+      "captureStart": "开始采样并录制（CSV/波形）",
+      "captureStop": "停止采样",
       "regRead": "读寄存器",
       "regWrite": "写寄存器",
       "loadRegList": "导入寄存器表",
@@ -321,8 +321,8 @@
     "autoStop": "停止时下发 STOP",
     "channels": "通道覆盖",
     "auto": "自动",
-    "start": "开始采集",
-    "stop": "停止采集",
+    "start": "开始采样",
+    "stop": "停止采样",
     "refresh": "刷新",
     "active": "采集中",
     "records": "记录数",
@@ -359,9 +359,9 @@
       "frame": "帧号"
     },
     "empty": "暂无记录",
-    "started": "采集已开始",
-    "stopped": "采集已停止",
-    "startFailed": "开始采集失败",
+    "started": "采样已开始",
+    "stopped": "采样已停止",
+    "startFailed": "开始采样失败",
     "maskRequired": "请至少选择一个功能"
   },
   "events": {

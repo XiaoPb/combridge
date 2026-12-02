@@ -106,10 +106,20 @@ const Gh3036WaveformArea: React.FC = () => {
     setSampleRateConfig({ ...sampleRateConfig, [selectedFunctionId]: value });
   };
 
+  /**
+   * 修改显示时长。
+   *
+   * `maxFramesCount` 会裁剪**所有功能**的波形缓冲（见 gh3036Store 的
+   * `mergeGh3036Frames`），所以必须按「所有功能里最大的采样率」算上限：
+   * 用当前选中功能的采样率会导致切功能后改时长时，把采样率更高那些功能的
+   * 历史帧误删。且该值会被持久化，错值会跨会话留存。
+   */
   const handleDisplayDurationChange = (value: number | null) => {
     const seconds = value ?? 10;
     setDisplayDurationSeconds(seconds);
-    setMaxFramesCount(Math.ceil((seconds * sampleRate) / 10));
+    const rates = { ...DEFAULT_SAMPLE_RATE_CONFIG, ...sampleRateConfig };
+    const maxRate = Math.max(1, ...Object.values(rates));
+    setMaxFramesCount(Math.ceil((seconds * maxRate) / 10));
   };
 
   const functionOptions = useMemo(

@@ -11,9 +11,22 @@
 //! | `rawdata[ch]` | `record.raw[ch]`（u32 → i32）|
 //! | `ipd_pa[ch]` | `record.algo` 里的 IPD 项（若有），否则留空走 raw 回退 |
 //! | `led_drv0[ch]` / `led_drv1[ch]` | `record.agc[ch]` 的 `[15:8]` / `[23:16]` |
-//! | `led_drv_fs[ch]` | 固定 255（`drv_raw_to_ma` 的满量程）|
+//! | `led_drv_fs[ch]` | 满量程编码，见 `DRV_FULL_SCALE_MA` |
 //! | `frame_cnts` | `record.frame_id` |
 //! | `timestamps` | `record.ts_ms` |
+//!
+//! ### 关于 `led_drv_fs` 的编码
+//!
+//! `gh3036::factory_compute::led_current_sum_ma` 的算法是：
+//!
+//! ```text
+//! (10 * drv * fs / 255) / 10
+//! ```
+//!
+//! `fs` 是驱动上报的**满量程编码**（`u8`）。GH3036 由固件在
+//! `GhFuncFrame.led_drv_fs` 里上报；GH3220 的 UProtocol **不携带**该字段，
+//! 只能填编码满量程 `255`。详见 [`DRV_FULL_SCALE_CODE`] 的说明 ——
+//! GH3220 的产测电流判定依赖 YAML 里显式配置的 `led_current_ma`。
 //!
 //! 只采集**指定功能**的记录，其它功能的混入会让通道数跳变。
 
@@ -22,6 +35,31 @@ use gh_uprotocol::agc::AgcInfo;
 use crate::gh3036::factory_compute::CollectedFrames;
 
 use super::types::Gh3220Record;
+
+/// GH3220 驱动满量程编码（传给 `gh3036::factory_compute` 的 `led_drv_fs`）
+///
+/// `led_current_sum_ma(drv0, drv1, fs)` 的公式是 `(10*drv*fs/255)/10`，
+/// `fs` 是驱动上报的**满量程编码**（`u8`），不是物理 mA 值：
+///
+/// - GH3036 固件在 `GhFuncFrame.led_drv_fs` 里上报该编码，`255` 表示满量程。
+/// - GH3220 的协议（`gh_uprotocol`）**不携带**这个字段，只能按厂商定义的
+///   满量程推算：`agc::DRV_FULL_SCALE_MA = 200`，`drv=255` 即 200 mA。
+///
+/// 要让 `(10*255*fs/255)/10 == 200`，`fs` 必须为 **2000**。但 `fs` 是 `u8`
+/// 装不下，这也说明 GH3036 的 `fs` 编码与其物理满量程之间存在芯片差异。
+///
+/// **处置**：GH3220 无法从协议里拿到真实 `fs`，因此这里填 `255`（编码满量程），
+/// 让 `led_current_sum_ma` 退化为 `drv mA` 的**相对值**：`drv=255` → 255，
+/// 即 "满刻度的 1/1000"，不代表物理 mA。
+///
+/// 这不影响产测判定：
+/// - `lpctr/lplctr` 的 `choose_led_current` 对 GH3220 是 `configured.or(decoded)`，
+///   即**优先用 YAML 里配置的 `led_current_ma`**，本常量算出的值只在未配置时兜底。
+/// - 产测配置里 `led_current_ma: 20.0` 已显式给出。
+///
+/// 若要得到真实 mA，需要从固件侧补上 `led_drv_fs` 上报（协议侧改动），
+/// 或在 YAML 里始终给出 `led_current_ma`（当前已这样做）。
+pub const DRV_FULL_SCALE_CODE: u8 = 255;
 
 /// 一次采集窗口的原始帧收集器
 #[derive(Debug)]
@@ -77,8 +115,8 @@ impl FrameCollector {
                 let info = AgcInfo::parse(*agc);
                 self.frames.led_drv0[ch].push(info.drv0_raw);
                 self.frames.led_drv1[ch].push(info.drv1_raw);
-                // 满量程固定 255：与 `drv_raw_to_ma` 的定义一致
-                self.frames.led_drv_fs[ch].push(255);
+                // UProtocol 不携带 led_drv_fs，填编码满量程（详见 DRV_FULL_SCALE_CODE）
+                self.frames.led_drv_fs[ch].push(DRV_FULL_SCALE_CODE);
             }
 
             // ALGO 里的 IPD（若芯片上报）：按通道索引取，缺失留空，

@@ -291,6 +291,25 @@ pub const TOOL_GUIDES: &[ToolGuide] = &[
         risk: "write",
     },
     ToolGuide {
+        name: "combridge_gh3220_factory_test",
+        domain: "gh3220",
+        summary: "GH3220 产测（内容与格式对齐 GH3036）：6 测项固定流程 + 结果 CSV。",
+        prerequisites: &[
+            "需要 config_path（卡控 YAML，模板见 config/factory/factory_config_GH3220.yaml）",
+            "需要 config_dir：内含 Base_Noise / PPG_Noise / LPCTR / LPLCTR 四份厂商 ini",
+            "设备需已连接（connect）；产测过程独占设备，GUI 不要同时操作",
+        ],
+        notes: &[
+            "步骤固定：Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→EnvironmentSwitch→Lplctr→Cleanup。",
+            "每个测量测项：按测项名从 config_dir 找 ini → 0xA1 下发 → WORK_MODE → START → 采集 → STOP。",
+            "停在 EnvironmentSwitch 时返回 waiting_for_environment_switch，人工换环境后调 action=continue。",
+            "结果 CSV 与 GH3036 同列，路径 <CSV根>/factory/factory_gh3220_<项目>_<日期>.csv。",
+            "占位项：测试模式命令（以重下发 ini 替代）、mcu 计算模式、CHIP UID —— 结果 notes 里会显式标注。",
+        ],
+        example: r#"{"action": "start", "config_path": "config/factory/factory_config_GH3220.yaml", "config_dir": "D:/cfg/gh3220", "max_wait_s": 240}"#,
+        risk: "write",
+    },
+    ToolGuide {
         name: "combridge_waveform",
         domain: "waveform",
         summary: "波形缓冲与解析（与 GUI 波形面板共用同一份数据）。",
@@ -379,6 +398,7 @@ mod tests {
             "combridge_gh3036_rpc",
             "combridge_gh3036_factory_test",
             "combridge_gh3220",
+            "combridge_gh3220_factory_test",
             "combridge_waveform",
             "combridge_protocol",
             "combridge_ota",

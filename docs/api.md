@@ -2228,61 +2228,71 @@ GH3220 为 UProtocol over BLE 设备。模块结构、设备约束、CSV 路径�
 
 ### gh3220\_factory\_test\_validate\_config
 
-校验产测配置（测项 YAML + 芯片 ini），不触达设备。
+校验产测配置（卡控 YAML + 每个启用测项能否在配置目录里找到 ini），不触达设备。
 
 **参数**:
 
-| 参数名          | 类型     | 必填 | 描述                |
-| ------------ | ------ | -- | ----------------- |
-| config\_path | string | 是  | 测项配置 YAML 路径      |
-| ini\_path    | string | 否  | 芯片配置 ini 路径       |
+| 参数名          | 类型     | 必填 | 描述                                  |
+| ------------ | ------ | -- | ----------------------------------- |
+| config\_path | string | 是  | 卡控配置 YAML 路径（与 GH3036 同结构）          |
+| config\_dir  | string | 否  | 测试配置目录（内含各测项 ini）                  |
 
 **返回**: `Gh3220ValidateReport`
 
 ```typescript
-{ project, totalTests, enabledTests, iniPath, iniSummary, iniTables[], iniWarnings[], errors[] }
+{ project, totalTests, enabledTests, resolvedFiles[], errors[] }
 ```
 
 ### gh3220\_parse\_ini
 
-解析厂商功能配置工具导出的 ini，返回产品信息、寄存器表条数与校验错误（只读）。
+解析单个厂商 ini，返回产品信息摘要与寄存器表条数（只读）。
 
 **参数**: `path: string`
 
-**返回**: `Gh3220ValidateReport`（`errors` 为空表示可下发）
+**返回**: `Gh3220ValidateReport`
 
 ### gh3220\_factory\_test\_start
 
-执行一轮产测：配置下发 → WORK_MODE → START → 逐测项采集判定 → STOP → 写结果 CSV。
+执行一轮产测，步骤与 GH3036 一致：
+`Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→EnvironmentSwitch→Lplctr→Cleanup`。
 
 **参数**:
 
-| 参数名          | 类型     | 必填 | 描述          |
-| ------------ | ------ | -- | ----------- |
-| config\_path | string | 是  | 测项配置 YAML 路径 |
-| ini\_path    | string | 否  | 芯片配置 ini 路径（覆盖 YAML 里的 deviceSetup.ini） |
+| 参数名          | 类型     | 必填 | 描述                       |
+| ------------ | ------ | -- | ------------------------ |
+| config\_path | string | 是  | 卡控配置 YAML 路径             |
+| config\_dir  | string | 是  | 测试配置目录（Base_Noise 等 ini 所在目录） |
 
-**返回**: `Gh3220FactoryResult`
+**返回**: `Gh3220FactoryResult`（字段与 GH3036 的 `FactoryTestResult` 一一对应）
 
 ```typescript
 {
-  chip, project, overall, errorCode, errorMessage,
-  startedAtMs, finishedAtMs, deviceInfo, fwVersion, chipVersion, openedFunc,
-  chipUid,           // GH3220 暂无读取手段，恒为空串且不参与判定
-  steps[],           // { name, kind, enabled, pass, message, unit, samples, channels[] }
-  csvPath            // <output_dir>/factory/factory_gh3220_<project>_<date>.csv
+  chipInitStatus, uuid,            // uuid 恒为空（GH3220 不支持，不参与判定）
+  computeMode,                     // 'mcu' | 'app'（mcu 目前占位）
+  baseNoise, ppgNoise, lpctr, lplctr,  // ChannelMeasurement[]
+  overallResult, timestamp, deviceInfo, errorCode, projectName,
+  csvPath,                         // <output_dir>/factory/factory_gh3220_<project>_<date>.csv
+  steps[], notes[]                 // 逐步结果 + 占位项说明
 }
 ```
 
 ### gh3220\_factory\_test\_stop
 
-请求中止当前产测（当前测项结束后停止）。
+请求中止当前产测。
+
+**返回**: `void`
+
+### gh3220\_factory\_test\_continue
+
+确认已切换测试环境后继续执行（对应 `environment_switch` 等待点）。
 
 **返回**: `void`
 
 ### gh3220\_factory\_test\_status
 
-**返回**: `Gh3220FactoryProgress`（`{ status, current, index, total, progress, message }`）
+**返回**: `Gh3220FactoryProgress`（`{ status, currentStep, progress, message }`）
+
+`status` ∈ `idle | running | waiting_for_environment_switch | completed | failed | stopped`
 
 ### gh3220\_factory\_test\_get\_result
 

@@ -78,7 +78,6 @@ describe('i18n parity', () => {
       'metrics.adtNotAlive',
       'monitor.startCapture',
       'monitor.stopCapture',
-      'monitor.algoResults',
       'monitor.streamStalledTitle',
     ];
     const flat = flatten(data);

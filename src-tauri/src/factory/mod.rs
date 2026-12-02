@@ -11,8 +11,10 @@
 //! 3. 所有解析与校验一律返回结构化错误，不 panic。
 
 pub mod ini;
+pub mod measurement;
 pub mod threshold;
 
+pub use measurement::{ChannelMeasurement, FactoryComputeMode};
 pub use threshold::{
     ChannelEvaluationResult, ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,
 };

@@ -2979,23 +2979,9 @@ impl FactoryTestManager {
         values.iter().copied().map(f64::from).map(Some).collect()
     }
 
+    #[cfg(test)]
     fn pad_channels(data: &[ChannelMeasurement], max_count: usize) -> Vec<String> {
-        let mut result: Vec<String> = data.iter().map(Self::csv_measurement).collect();
-
-        while result.len() < max_count {
-            result.push(String::new());
-        }
-
-        result
-    }
-
-    fn csv_measurement(measurement: &ChannelMeasurement) -> String {
-        measurement
-            .computed_value
-            .filter(|value| value.is_finite())
-            .map(|value| value.to_string())
-            .or_else(|| measurement.device_value.map(|value| value.to_string()))
-            .unwrap_or_default()
+        crate::factory::result_csv::pad_channels(data, max_count)
     }
 
     fn publish_progress(
@@ -3117,21 +3103,21 @@ mod tests {
     #[test]
     fn csv_prefers_computed_device_then_empty() {
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement {
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement {
                 computed_value: Some(1.25),
                 device_value: Some(9),
             }),
             "1.25"
         );
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement {
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement {
                 computed_value: None,
                 device_value: Some(9),
             }),
             "9"
         );
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement::failed()),
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement::failed()),
             ""
         );
     }

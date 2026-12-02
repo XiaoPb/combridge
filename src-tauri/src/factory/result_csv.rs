@@ -23,7 +23,7 @@ pub const BASE_NOISE_CHANNELS: usize = 4;
 pub const WIDE_CHANNELS: usize = 32;
 
 /// 一个测试项的测量列集合
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FactoryResultColumns {
     pub chip_init_status: u16,
     pub uuid: Vec<u8>,
@@ -32,20 +32,6 @@ pub struct FactoryResultColumns {
     pub ppg_noise: Vec<ChannelMeasurement>,
     pub lpctr: Vec<ChannelMeasurement>,
     pub lplctr: Vec<ChannelMeasurement>,
-}
-
-impl Default for FactoryResultColumns {
-    fn default() -> Self {
-        Self {
-            chip_init_status: 0,
-            uuid: Vec::new(),
-            compute_mode: FactoryComputeMode::default(),
-            base_noise: Vec::new(),
-            ppg_noise: Vec::new(),
-            lpctr: Vec::new(),
-            lplctr: Vec::new(),
-        }
-    }
 }
 
 /// 生成表头

@@ -12,17 +12,13 @@ use serde::{Deserialize, Serialize};
 ///
 /// GH3036 两者都支持（Mcu 走 `FS/FG` 硬件测试模式）；GH3220 的 Mcu 目前**占位**
 /// （见重构计划 E2），选择 Mcu 会明确失败而不是伪造数据。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FactoryComputeMode {
     Mcu,
+    /// 缺省 = 宿主侧计算
+    #[default]
     App,
-}
-
-impl Default for FactoryComputeMode {
-    fn default() -> Self {
-        Self::App
-    }
 }
 
 impl FactoryComputeMode {

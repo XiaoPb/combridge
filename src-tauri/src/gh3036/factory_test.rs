@@ -39,6 +39,12 @@ const MCU_COLLECT_MS: u64 = 3_000;
 /// 停止 TEST1 后留给芯片整理结果的时间。
 const MCU_SETTLE_MS: u64 = 1_000;
 
+/// 产测结果文件名里的芯片段（计划 G1-S4）。
+///
+/// 两个芯片的 `project` 可能同名，没有芯片段会把不同列结构的产测结果
+/// 追加进同一个文件。与 `gh3220` 侧使用的小写 chip id 保持一致。
+const GH3036_CHIP_ID: &str = "gh3036";
+
 fn zero_uuid_bytes() -> Vec<u8> {
     vec![0; 32]
 }
@@ -2768,21 +2774,63 @@ impl FactoryTestManager {
 
     /// 产测结果 CSV 的落盘路径（与 [`Self::save_result_to_csv`] 保持一致）。
     ///
-    /// 供 MCP 等调用方在拿到产测结果后回传文件位置，避免重复实现路径规则。
+    /// 规则（计划 G1-S4）：
+    /// - 目录跟随用户配置的 CSV 输出根目录：`<output_dir>/factory/`
+    /// - 文件名带芯片段：`factory_<chip>_<project>_<YYYY-MM-DD>.csv`
+    ///
+    /// 芯片段是必需的：两个芯片的 `project` 可能同名（都叫 `EVT_P1`），
+    /// 没有芯片段会把两套列结构的产测结果追加进同一个文件。
+    pub fn result_csv_path_with_root(
+        chip: &str,
+        project_name: &str,
+        root: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        root.join("factory")
+            .join(format!("factory_{}_{}_{}.csv", chip, project_name, today))
+    }
+
+    /// 兼容旧调用：使用当前 CSV 配置的根目录 + `gh3036` 芯片段。
     pub fn csv_path_for_project(project_name: &str) -> Result<std::path::PathBuf, String> {
-        let exe_dir = std::env::current_exe()
+        let root = Self::csv_root();
+        Ok(Self::result_csv_path_with_root(
+            GH3036_CHIP_ID,
+            project_name,
+            &root,
+        ))
+    }
+
+    /// 产测结果所在的 CSV 根目录，与数据 CSV 共用同一份配置。
+    ///
+    /// `output_dir` 为空时回落到 `<exe>/data`（与 CSV 数据文件的默认值一致）。
+    fn csv_root() -> std::path::PathBuf {
+        let configured = super::csv_output_root();
+        let trimmed = configured.trim();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed);
+        }
+        std::env::current_exe()
             .ok()
             .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
-            .ok_or("获取可执行文件目录失败")?;
+            .map(|dir| dir.join("data"))
+            .unwrap_or_else(|| std::path::PathBuf::from("data"))
+    }
 
+    /// 旧版（无芯片段）的结果路径，仅用于读取回落。
+    fn legacy_result_csv_path(project_name: &str) -> std::path::PathBuf {
         let today = Local::now().format("%Y-%m-%d").to_string();
-        Ok(exe_dir
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
             .join("data")
             .join("factory")
-            .join(format!("factory_{}_{}.csv", project_name, today)))
+            .join(format!("factory_{}_{}.csv", project_name, today))
     }
 
     /// 最近一次产测结果的 CSV 路径；无结果时为 `None`。
+    ///
+    /// 新路径不存在时会回落到旧路径（只读），升级前的历史结果仍可被找到。
     pub fn result_csv_path(&self) -> Option<std::path::PathBuf> {
         let project = {
             let guard = self.result.lock();
@@ -2793,12 +2841,23 @@ impl FactoryTestManager {
                 result.project_name.clone()
             }
         };
-        Self::csv_path_for_project(&project).ok()
+        let current = Self::csv_path_for_project(&project).ok()?;
+        if current.exists() {
+            return Some(current);
+        }
+        let legacy = Self::legacy_result_csv_path(&project);
+        if legacy.exists() {
+            warn!(
+                "[FactoryTest] 结果文件不在新路径，回落读取旧路径: {}",
+                legacy.display()
+            );
+            return Some(legacy);
+        }
+        Some(current)
     }
 
     fn save_result_to_csv(result: &FactoryTestResult, project_name: &str) -> Result<(), String> {
-        let file_path = Self::csv_path_for_project(project_name)?;
-        if let Some(parent) = file_path.parent() {
+        let file_path = Self::csv_path_for_project(project_name)?;        if let Some(parent) = file_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {}", e))?;
         }
 
@@ -3017,6 +3076,27 @@ impl Drop for FactoryTestManager {
 mod tests {
     use super::super::threshold_config::{GlobalConfig, TestsConfig};
     use super::*;
+
+    /// 计划 G1-S4：结果 CSV 路径必须带芯片段
+    #[test]
+    fn factory_result_path_includes_chip_segment() {
+        let root = std::path::Path::new("D:/ComBridge/data");
+        let path = FactoryTestManager::result_csv_path_with_root("gh3036", "EVT_P1", root);
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+
+        assert!(name.starts_with("factory_gh3036_EVT_P1_"), "实际: {name}");
+        assert!(name.ends_with(".csv"), "实际: {name}");
+        assert_eq!(path.parent().unwrap(), root.join("factory"));
+    }
+
+    /// 同 project、不同 chip 不能落到同一文件（否则两套列结构会串在一起）
+    #[test]
+    fn different_chips_do_not_share_result_file() {
+        let root = std::path::Path::new("D:/ComBridge/data");
+        let gh3036 = FactoryTestManager::result_csv_path_with_root("gh3036", "EVT_P1", root);
+        let gh3220 = FactoryTestManager::result_csv_path_with_root("gh3220", "EVT_P1", root);
+        assert_ne!(gh3036, gh3220);
+    }
 
     fn item(enabled: bool) -> TestItemConfig {
         TestItemConfig {

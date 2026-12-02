@@ -34,6 +34,8 @@ pub use manager::{
     ChannelConfig, ChannelType, CsvConfig, Gh3036Manager, HrRefStatus, HrvRefStatus, RefDataStatus,
     Spo2RefStatus, DEFAULT_CSV_IDLE_CLOSE_SECS, MAX_CSV_IDLE_CLOSE_SECS,
 };
+/// CSV 输出根目录读取（产测结果路径需要与数据 CSV 共用同一根目录）。
+pub(crate) use manager::csv_output_root;
 pub use ref_data_manager::{RefDataError, RefDataManager, REF_DATA_TIMEOUT_SECS};
 pub use threshold_config::{
     evaluate_test_data, evaluate_test_item, validate_threshold_config_file,

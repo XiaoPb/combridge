@@ -7,6 +7,11 @@ import { gh3036Api } from '../../api/gh3036';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Gh3036ConfigRegisterPreview, Gh3036VersionTypeConfig } from '../../api/types';
 import { formatErrorMessage } from '../../utils/errorMessage';
+import {
+  encodeGh3036FunctionBits,
+  SAMPLE_CTRL_START,
+  SAMPLE_CTRL_STOP,
+} from '../../devices/gh3036Sampling';
 
 const { Text } = Typography;
 const { useToken } = theme;
@@ -68,18 +73,6 @@ const Gh3036RpcList: React.FC = () => {
     { value: 'lpctr', label: t('gh3036.factoryModes.lpctr') },
     { value: 'lplctr', label: t('gh3036.factoryModes.lplctr') },
   ];
-
-  const bitMap: Record<string, number> = {
-        adt: 0x01,
-        hr: 0x02,
-        spo2: 0x04,
-        hrv: 0x08,
-        gnadt: 0x10,
-        irnadt: 0x20,
-        test1: 0x40,
-        test2: 0x80,
-        slot: 0x100,
-      };
 
   const handleExecuteRpc = async (commandKey: string, params: string[]) => {
     if (!txChannel) {
@@ -229,11 +222,10 @@ const Gh3036RpcList: React.FC = () => {
       message.error(t('gh3036.functionSelectPlaceholder'));
       return;
     }
-    const funcBits = rpcConfig.selectedFunctions.reduce((acc, func) => {
-      return acc | (bitMap[func] || 0);
-    }, 0);
-    
-    const success = await handleExecuteRpc('S', [funcBits.toString(), '0']);
+    // 与监控页共用同一份功能位换算（devices/gh3036Sampling.ts），避免两处漂移
+    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
+
+    const success = await handleExecuteRpc('S', [funcBits.toString(), SAMPLE_CTRL_START]);
     if (success) {
       setRpcConfig({ isRunning: true });
     }
@@ -244,10 +236,8 @@ const Gh3036RpcList: React.FC = () => {
       message.error(t('gh3036.functionSelectPlaceholder'));
       return;
     }
-    const funcBits = rpcConfig.selectedFunctions.reduce((acc, func) => {
-      return acc | (bitMap[func] || 0);
-    }, 0);
-    const success = await handleExecuteRpc('S', [funcBits.toString(), '1']);
+    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
+    const success = await handleExecuteRpc('S', [funcBits.toString(), SAMPLE_CTRL_STOP]);
     if (success) {
       setRpcConfig({ isRunning: false });
     }

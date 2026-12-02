@@ -23,6 +23,11 @@ import type { Gh3036FramePayload, Gh3036FramesPayload, Gh3036RefDataPayload } fr
 import { getCurrentTimeString } from '../utils/helpers';
 import { useConfigStore } from './configStore';
 import { mergeGh3036Frames } from './gh3036FrameBuffer';
+import {
+  encodeGh3036FunctionBits,
+  SAMPLE_CTRL_START,
+  SAMPLE_CTRL_STOP,
+} from '../devices/gh3036Sampling';
 import { hasFactoryTestResult } from './factoryTestState';
 import i18n from '../i18n';
 import { formatErrorMessage } from '../utils/errorMessage';
@@ -220,6 +225,15 @@ interface Gh3036State {
   sendData: (data: number[]) => Promise<boolean>;
   
   executeRpc: (commandKey: string, params: string[]) => Promise<number[]>;
+
+  /**
+   * 采样启停（本轮新增）：把 RPC `S <funcBits> <0|1>` 收敛成一个 action。
+   *
+   * 之前这段逻辑只存在于 `Gh3036RpcList.tsx` 的行内处理函数里，监控页无法复用。
+   * 未勾选功能时不发命令、直接返回 false（与既有行为一致）。
+   * 命令失败会抛错，由调用方提示。
+   */
+  toggleSampling: (start: boolean) => Promise<boolean>;
   subscribeEvents: () => Promise<void>;
   unsubscribeEvents: () => void;
   loadLibraryStatus: () => Promise<void>;
@@ -766,6 +780,28 @@ export const useGh3036Store = create<Gh3036State>()(
     }
   },
   
+  toggleSampling: async (start) => {
+    const { rpcConfig, executeRpc } = get();
+    const funcBits = encodeGh3036FunctionBits(rpcConfig.selectedFunctions);
+    if (funcBits === 0) {
+      // 与既有行为一致：没勾选功能就不发命令
+      return false;
+    }
+    try {
+      await executeRpc('S', [
+        funcBits.toString(),
+        start ? SAMPLE_CTRL_START : SAMPLE_CTRL_STOP,
+      ]);
+      set((state) => ({
+        rpcConfig: { ...state.rpcConfig, isRunning: start },
+      }));
+      return true;
+    } catch {
+      // executeRpc 已经把格式化后的错误写进 state.error 并抛出
+      return false;
+    }
+  },
+
   subscribeEvents: async () => {
     const { eventListeners } = get();
     

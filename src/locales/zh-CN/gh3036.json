@@ -106,7 +106,13 @@
     "hrvConfidence25": "较低",
     "hrvConfidence75": "较高",
     "hrvConfidence100": "可信",
-    "selectFunctionEmpty": "暂无可用功能：开始产测/采样后，收到数据的功能会自动出现"
+    "selectFunctionEmpty": "暂无可用功能：开始产测/采样后，收到数据的功能会自动出现",
+    "startCapture": "开始采样",
+    "stopCapture": "停止采样",
+    "selectFunctionsFirst": "请先在配置页勾选要采集的功能",
+    "samplingStarted": "已开始采样",
+    "samplingStopped": "已停止采样",
+    "samplingFailed": "采样命令执行失败，详情见错误信息"
   },
   "version": {
     "title": "设备版本信息",

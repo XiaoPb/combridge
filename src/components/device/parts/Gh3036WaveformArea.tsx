@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert, Typography } from 'antd';
+import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert, Typography, message } from 'antd';
 import { ClearOutlined, SettingOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -10,6 +10,7 @@ import MultiLineChart from '../../../pages/Waveform/MultiLineChart';
 import HrRefDeviceDialog from '../../../pages/Gh3036/components/HrRefDeviceDialog';
 import { gh3036Api } from '../../../api/gh3036';
 import { buildIpdPaChartData } from '../../../pages/Gh3036/monitorChartData';
+import { CaptureToggle } from './WaveformCard';
 
 const DEFAULT_SAMPLE_RATE_CONFIG: Record<number, number> = {
   0: 5,
@@ -44,7 +45,34 @@ const Gh3036WaveformArea: React.FC = () => {
     setChartLegendSelected,
     streamStalled,
     rpcConfig,
+    toggleSampling,
   } = useGh3036Store();
+
+  const [samplingBusy, setSamplingBusy] = useState(false);
+
+  /**
+   * 采样启停（本轮新增）。
+   *
+   * 之前这个入口只在「协议 → RPC 列表」页，监控页看不到数据时无从下手。
+   * 现在监控页标题栏直接提供，两个芯片的交互就此一致。
+   */
+  const handleToggleSampling = async (start: boolean) => {
+    if (rpcConfig.selectedFunctions.length === 0) {
+      message.error(t('monitor.selectFunctionsFirst'));
+      return;
+    }
+    setSamplingBusy(true);
+    try {
+      const ok = await toggleSampling(start);
+      if (ok) {
+        message.success(start ? t('monitor.samplingStarted') : t('monitor.samplingStopped'));
+      } else {
+        message.error(t('monitor.samplingFailed'));
+      }
+    } finally {
+      setSamplingBusy(false);
+    }
+  };
 
   const [hrRefDialogOpen, setHrRefDialogOpen] = useState(false);
   const [hrRefMonitoring, setHrRefMonitoring] = useState(false);
@@ -181,6 +209,14 @@ const Gh3036WaveformArea: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span>{t('monitor.dataMonitor')}</span>
             <Space>
+              <CaptureToggle
+                running={rpcConfig.isRunning}
+                busy={samplingBusy}
+                onStart={() => void handleToggleSampling(true)}
+                onStop={() => void handleToggleSampling(false)}
+                startLabel={t('monitor.startCapture')}
+                stopLabel={t('monitor.stopCapture')}
+              />
               <Tooltip title={t('monitor.displayDurationTooltip')}>
                 <Space size={4}>
                   <ClockCircleOutlined />

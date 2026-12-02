@@ -106,7 +106,13 @@
     "hrvConfidence25": "Low",
     "hrvConfidence75": "High",
     "hrvConfidence100": "Reliable",
-    "selectFunctionEmpty": "No functions yet: they appear once data arrives"
+    "selectFunctionEmpty": "No functions yet: they appear once data arrives",
+    "startCapture": "Start",
+    "stopCapture": "Stop",
+    "selectFunctionsFirst": "Select the functions to sample on the config page first",
+    "samplingStarted": "Sampling started",
+    "samplingStopped": "Sampling stopped",
+    "samplingFailed": "Sampling command failed; see the error message"
   },
   "version": {
     "title": "Device Version Info",

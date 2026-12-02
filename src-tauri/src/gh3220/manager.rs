@@ -162,9 +162,12 @@ impl Gh3220Manager {
     ///
     /// 若输出目录发生变化，会关闭已有 writer（下次写入按新目录重建），
     /// 与 GH3036 的 `manager.rs:362-385` 行为对齐 —— 否则采集进行中改目录不生效。
-    pub fn set_csv_config(&self, config: Gh3220CsvConfig) {
+    ///
+    /// 计划 G1-S3：目录非法（空白串）时**保留旧配置**并返回错误，
+    /// 由命令层转给前端提示，不再静默回落到默认目录。
+    pub fn set_csv_config(&self, config: Gh3220CsvConfig) -> Result<(), Gh3220Error> {
         let idle = normalize_idle_close(config.idle_close_secs);
-        let output_dir = normalize_output_dir(&config.output_dir);
+        let output_dir = normalize_output_dir(&config.output_dir)?;
         let mut current = self.lock(&self.csv_config);
         let dir_changed = current.output_dir != output_dir;
         let was_enabled = current.enabled;
@@ -184,6 +187,7 @@ impl Gh3220Manager {
             capture.writers.clear();
             // 已写出的历史文件保留在 capture.files 里供界面回显，不清空
         }
+        Ok(())
     }
 
     pub fn csv_config(&self) -> Gh3220CsvConfig {
@@ -1073,32 +1077,34 @@ fn normalize_idle_close(secs: u64) -> u64 {
     }
 }
 
-/// 归一化输出目录。
+/// 归一化输出目录（计划 G1-S3）。
 ///
-/// - 空白串 → 回落到 `<exe 目录>/data`（与 GH3036 默认值一致）。
-///   否则空串会被 `PathBuf::from("")` 变成相对路径，把 CSV 写到进程 CWD
-///   （dev 下是 `src-tauri/`，打包后可能不可写）。
-/// - 相对路径 → 展开到 `<exe 目录>/<dir>`。
-fn normalize_output_dir(dir: &str) -> String {
+/// - 空白串 → **拒绝**（`Invalid`）。旧实现回落到 `<exe>/data`，用户把目录清空后
+///   数据会悄悄写到默认位置，属于「静默改变落盘位置」，与 GH3036 的显式报错不一致。
+/// - 相对路径 → 展开到 `<exe 目录>/<dir>`（保留容错，并记录日志）。
+/// - 绝对路径 → 原样返回。
+fn normalize_output_dir(dir: &str) -> Result<String, Gh3220Error> {
     let trimmed = dir.trim();
-    let exe_dir = || {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-    };
-
     if trimmed.is_empty() {
-        return exe_dir()
-            .map(|d| d.join("data").to_string_lossy().to_string())
-            .unwrap_or_else(|| String::from("data"));
+        return Err(Gh3220Error::Invalid(
+            "CSV 输出目录不能为空，请在通道配置里选择目录".to_string(),
+        ));
     }
 
     if Path::new(trimmed).is_absolute() {
-        trimmed.to_string()
-    } else {
-        exe_dir()
-            .map(|d| d.join(trimmed).to_string_lossy().to_string())
-            .unwrap_or_else(|| trimmed.to_string())
+        return Ok(trimmed.to_string());
+    }
+
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()));
+    match exe_dir {
+        Some(base) => {
+            let resolved = base.join(trimmed).to_string_lossy().to_string();
+            debug!("[GH3220] CSV 相对目录 {} → {}", trimmed, resolved);
+            Ok(resolved)
+        }
+        None => Ok(trimmed.to_string()),
     }
 }
 
@@ -1154,6 +1160,41 @@ mod tests {
         assert_eq!(normalize_idle_close(0), 0);
         assert_eq!(normalize_idle_close(5), 5);
         assert_eq!(normalize_idle_close(99_999), MAX_CSV_IDLE_CLOSE_SECS);
+    }
+
+    /// 计划 G1-S3：空白目录必须被拒绝，不能静默回落到 `<exe>/data`
+    #[test]
+    fn empty_output_dir_is_rejected() {
+        assert!(normalize_output_dir("").is_err());
+        assert!(normalize_output_dir("   ").is_err());
+        assert_eq!(
+            normalize_output_dir("D:/ComBridge/data").unwrap(),
+            "D:/ComBridge/data"
+        );
+    }
+
+    #[test]
+    fn set_csv_config_keeps_old_value_on_invalid_dir() {
+        let mgr = test_manager();
+        let valid = Gh3220CsvConfig {
+            enabled: true,
+            output_dir: "D:/ComBridge/data".to_string(),
+            idle_close_secs: 10,
+            info_row: true,
+        };
+        mgr.set_csv_config(valid.clone()).unwrap();
+        assert_eq!(mgr.csv_config().output_dir, "D:/ComBridge/data");
+
+        let invalid = Gh3220CsvConfig {
+            output_dir: "  ".to_string(),
+            ..valid
+        };
+        assert!(mgr.set_csv_config(invalid).is_err());
+        assert_eq!(
+            mgr.csv_config().output_dir,
+            "D:/ComBridge/data",
+            "非法目录不能覆盖旧配置"
+        );
     }
 
     #[test]

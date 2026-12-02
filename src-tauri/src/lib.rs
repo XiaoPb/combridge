@@ -288,7 +288,10 @@ pub fn run() {
                     };
                     match prefs {
                         Ok(prefs) => {
-                            mgr.set_csv_config(prefs.gh3220.to_csv_config());
+                            // 计划 G1-S3：目录非法只记日志并保留默认配置，不阻塞启动
+                            if let Err(e) = mgr.set_csv_config(prefs.gh3220.to_csv_config()) {
+                                warn!("[GH3220] CSV 配置无效，沿用默认值: {}", e);
+                            }
                             mgr.set_debug_tcp_enabled(prefs.gh3220.debug_tcp.enabled);
                             info!(
                                 "[GH3220] 偏好已加载: csv={}, debug_tcp={}",

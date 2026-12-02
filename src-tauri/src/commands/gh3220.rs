@@ -241,7 +241,10 @@ pub async fn gh3220_update_preferences(
             .map_err(|e| e.to_error_response())?;
     }
 
-    manager.inner().set_csv_config(prefs.to_csv_config());
+    manager
+        .inner()
+        .set_csv_config(prefs.to_csv_config())
+        .map_err(|e| e.into_combridge().to_error_response())?;
     manager
         .inner()
         .set_debug_tcp_enabled(prefs.debug_tcp.enabled);

@@ -1,7 +1,7 @@
 use tauri::State;
 use tracing::{debug, error, info};
 
-use crate::error::Result;
+use crate::error::{ComBridgeError, Result};
 use crate::gh3036::CsvConfig;
 use crate::gh3036::Gh3036ManagerRef;
 use crate::state::{MenuVisibilityPreferences, Preferences, StatePersistenceRef};
@@ -236,7 +236,10 @@ pub async fn update_gh3220_csv_preferences(
         e
     })?;
 
-    manager.inner().set_csv_config(prefs.gh3220.to_csv_config());
+    manager
+        .inner()
+        .set_csv_config(prefs.gh3220.to_csv_config())
+        .map_err(|e| ComBridgeError::config(e.to_string()))?;
 
     info!("GH3220 CSV偏好设置已更新并同步到后端");
     Ok(())

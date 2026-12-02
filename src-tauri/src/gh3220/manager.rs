@@ -20,6 +20,7 @@ use crate::service::event_bus::{topics, BleConnectionEvent, BleDataEvent, EventB
 use crate::waveform::WaveformBufferConfig;
 
 use super::csv_writer::CsvWriter;
+use super::factory_collector::StepCollector;
 use super::link::Gh3220Link;
 use super::session::Session;
 use super::types::{
@@ -74,6 +75,9 @@ struct CaptureRuntime {
     writers: HashMap<u8, CsvWriter>,
 }
 
+/// 产测采集器的共享句柄（计划 G4-S3）
+pub type FactorySink = Arc<Mutex<Option<StepCollector>>>;
+
 pub struct Gh3220Manager {
     ble_manager: BleManagerRef,
     event_bus: Arc<EventBus>,
@@ -91,6 +95,8 @@ pub struct Gh3220Manager {
     connect_lock: tokio::sync::Mutex<()>,
     batch_seq: AtomicU64,
     reset_stats: AtomicBool,
+    /// 产测采集器（计划 G4-S3）：`flush_batch` 会把记录同时喂给它
+    factory_sink: Mutex<Option<FactorySink>>,
     self_weak: Mutex<Option<Weak<Self>>>,
 }
 
@@ -116,6 +122,7 @@ impl Gh3220Manager {
             connect_lock: tokio::sync::Mutex::new(()),
             batch_seq: AtomicU64::new(0),
             reset_stats: AtomicBool::new(false),
+            factory_sink: Mutex::new(None),
             self_weak: Mutex::new(None),
         }
     }
@@ -192,6 +199,22 @@ impl Gh3220Manager {
 
     pub fn csv_config(&self) -> Gh3220CsvConfig {
         self.lock(&self.csv_config).clone()
+    }
+
+    /// 设置/清除产测采集器（计划 G4-S3）。
+    ///
+    /// 传入 `Some(sink)` 后，`flush_batch` 会把每条记录喂给 `sink` 内的采集器；
+    /// 传 `None` 关闭。产测结束后必须清除，避免记录继续被累积。
+    pub fn set_factory_sink(&self, sink: Option<FactorySink>) {
+        *self.lock(&self.factory_sink) = sink;
+    }
+
+    /// 直接下发一份寄存器表（产测用，计划 G4-S3）。
+    ///
+    /// 与 `load_reg_list(&str)`（读文件）区分开：产测的寄存器来自 ini 解析结果，
+    /// 不落中间文件。按 `REG_LIST_BATCH` 分批，避开单帧 244 B 上限。
+    pub async fn load_reg_list_entries(&self, regs: Vec<(u16, u16)>) -> Result<u8, Gh3220Error> {
+        self.load_reg_list_batches(&regs).await
     }
 
     pub fn set_debug_tcp_enabled(&self, enabled: bool) {
@@ -504,6 +527,14 @@ impl Gh3220Manager {
 
     pub async fn load_reg_list(&self, file_path: &str) -> Result<u8, Gh3220Error> {
         let regs = parse_reg_list_file(Path::new(file_path))?;
+        if regs.is_empty() {
+            return Err(Gh3220Error::Invalid("寄存器表为空".to_string()));
+        }
+        self.load_reg_list_batches(&regs).await
+    }
+
+    /// 分批下发寄存器（供 `load_reg_list` 与产测共用）
+    async fn load_reg_list_batches(&self, regs: &[(u16, u16)]) -> Result<u8, Gh3220Error> {
         if regs.is_empty() {
             return Err(Gh3220Error::Invalid("寄存器表为空".to_string()));
         }
@@ -879,11 +910,21 @@ impl Gh3220Manager {
         }
         let records = std::mem::take(batch);
         let waveform_enabled = self.lock(&self.capture).active;
+        // 产测采集器（计划 G4-S3）：与 CSV/波形并列喂数据，互不影响。
+        // 注意不受 capture.active 限制 —— 产测自带采集窗口。
+        let factory_sink = self.lock(&self.factory_sink).clone();
         for rec in &records {
             if waveform_enabled {
                 self.feed_waveform(rec);
             }
             self.write_csv(rec);
+            if let Some(sink) = &factory_sink {
+                if let Ok(mut collector) = sink.lock() {
+                    if let Some(collector) = collector.as_mut() {
+                        collector.feed(rec);
+                    }
+                }
+            }
         }
         self.flush_csv();
 

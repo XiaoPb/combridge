@@ -292,6 +292,103 @@ pub async fn gh3220_read_version(
     })
 }
 
+// ---------------------------------------------------------------------------
+// 产测（计划 G4-S4）
+// ---------------------------------------------------------------------------
+
+use std::sync::Arc;
+
+use crate::gh3220::factory::{
+    Gh3220FactoryConfig, Gh3220FactoryDriver, Gh3220FactoryProgress, Gh3220FactoryResult,
+    Gh3220ValidateReport,
+};
+
+type Gh3220FactoryRef = Arc<Gh3220FactoryDriver>;
+
+/// 校验产测配置（YAML + 可选 ini），不触达设备
+#[tauri::command]
+pub async fn gh3220_factory_test_validate_config(
+    config_path: String,
+    ini_path: Option<String>,
+) -> Result<Gh3220ValidateReport, ErrorResponse> {
+    Ok(Gh3220FactoryDriver::validate_files(
+        &config_path,
+        ini_path.as_deref(),
+    ))
+}
+
+/// 解析 ini 并返回摘要（预览用，只读）
+#[tauri::command]
+pub async fn gh3220_parse_ini(path: String) -> Result<Gh3220ValidateReport, ErrorResponse> {
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| crate::error::ComBridgeError::io(format!("读取 ini 失败: {e}")).to_error_response())?;
+    let ini = crate::factory::ini::GhIniConfig::parse(&text)
+        .map_err(|e| crate::error::ComBridgeError::config(format!("ini 解析失败: {e}")).to_error_response())?;
+
+    Ok(Gh3220ValidateReport {
+        project: None,
+        total_tests: 0,
+        enabled_tests: 0,
+        ini_path: Some(path),
+        ini_summary: Some(ini.product_summary()),
+        ini_tables: ini
+            .tables
+            .iter()
+            .map(|t| format!("[{}] {} 条", t.name, t.regs.len()))
+            .collect(),
+        ini_warnings: ini.warnings.clone(),
+        errors: ini.cross_check(),
+    })
+}
+
+/// 启动一轮产测（异步阻塞在命令内，前端通过 status 轮询进度）
+#[tauri::command]
+pub async fn gh3220_factory_test_start(
+    config_path: String,
+    ini_path: Option<String>,
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Gh3220FactoryResult, ErrorResponse> {
+    let text = std::fs::read_to_string(&config_path).map_err(|e| {
+        crate::error::ComBridgeError::io(format!("读取产测配置失败: {e}")).to_error_response()
+    })?;
+    let mut config = Gh3220FactoryConfig::from_yaml(&text)
+        .map_err(|e| crate::error::ComBridgeError::config(e).to_error_response())?;
+    if let Some(path) = ini_path {
+        config.device_setup.ini = Some(path);
+    }
+    let errors = config.validate();
+    if !errors.is_empty() {
+        return Err(
+            crate::error::ComBridgeError::config(format!("产测配置校验失败: {}", errors.join("; ")))
+                .to_error_response(),
+        );
+    }
+    Ok(factory.inner().run(config).await)
+}
+
+/// 请求中止当前产测（在下一次采集轮询时生效）
+#[tauri::command]
+pub async fn gh3220_factory_test_stop(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<(), ErrorResponse> {
+    factory.inner().request_stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn gh3220_factory_test_status(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Gh3220FactoryProgress, ErrorResponse> {
+    Ok(factory.inner().status())
+}
+
+#[tauri::command]
+pub async fn gh3220_factory_test_get_result(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Option<Gh3220FactoryResult>, ErrorResponse> {
+    Ok(factory.inner().result())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

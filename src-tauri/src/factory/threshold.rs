@@ -143,6 +143,35 @@ pub struct ChannelEvaluationResult {
     pub description: Option<String>,
 }
 
+/// 单个测项的判定结果（芯片无关）。
+///
+/// 与 GH3036 的同名结构保持字段一致，便于前端复用同一套结果面板；
+/// GH3220 的 driver 自行构造（不依赖 `TestItemConfig`）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestEvaluationResult {
+    pub test_name: String,
+    pub enabled: bool,
+    pub pass: bool,
+    pub channel_results: Vec<ChannelEvaluationResult>,
+    pub message: String,
+    pub description: Option<String>,
+    pub unit: Option<String>,
+}
+
+impl TestEvaluationResult {
+    pub fn new(test_name: &str) -> Self {
+        Self {
+            test_name: test_name.to_string(),
+            enabled: true,
+            pass: true,
+            channel_results: Vec::new(),
+            message: String::new(),
+            description: None,
+            unit: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -125,6 +125,8 @@ pub fn run() {
     ));
     gh3220_manager.start_event_bridge();
     let gh3220_for_bootstrap = gh3220_manager.clone();
+    // GH3220 产测驱动（计划 G4-S4）：持有 manager，命令层通过它驱动一轮产测
+    let gh3220_factory = Arc::new(gh3220::Gh3220FactoryDriver::new(gh3220_manager.clone()));
 
     let app_state = create_app_state_with_event_bus(event_bus.clone());
     let app_data_dir = get_app_data_dir();
@@ -159,6 +161,7 @@ pub fn run() {
         .manage(action_dispatcher)
         .manage(gh3036_manager.clone())
         .manage(gh3220_manager)
+        .manage(gh3220_factory)
         .manage(waveform_manager)
         .manage(parser_script_manager)
         .manage(json_config_manager)
@@ -522,6 +525,12 @@ pub fn run() {
             commands::gh3220::gh3220_update_preferences,
             commands::gh3220::gh3220_get_version_types,
             commands::gh3220::gh3220_read_version,
+            commands::gh3220::gh3220_factory_test_validate_config,
+            commands::gh3220::gh3220_factory_test_start,
+            commands::gh3220::gh3220_factory_test_stop,
+            commands::gh3220::gh3220_factory_test_status,
+            commands::gh3220::gh3220_factory_test_get_result,
+            commands::gh3220::gh3220_parse_ini,
             commands::gh3220::gh3220_get_command_codes,
             commands::ota::ota_list_protocols,
             commands::ota::ota_validate_package,

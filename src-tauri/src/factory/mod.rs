@@ -13,4 +13,6 @@
 pub mod ini;
 pub mod threshold;
 
-pub use threshold::{ChannelEvaluationResult, ChannelRule, ThresholdConfig, ThresholdOperator};
+pub use threshold::{
+    ChannelEvaluationResult, ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,
+};

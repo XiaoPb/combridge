@@ -2893,31 +2893,34 @@ impl FactoryTestManager {
     }
 
     fn generate_csv_headers() -> Vec<String> {
-        let mut headers: Vec<String> = vec![
-            "timestamp".to_string(),
-            "datetime".to_string(),
-            "overall_result".to_string(),
-            "error_code".to_string(),
-            "device_info".to_string(),
-            "chip_init_status".to_string(),
-            "compute_mode".to_string(),
-            "uuid".to_string(),
-        ];
-
-        for i in 0..4 {
-            headers.push(format!("base_noise_{}", i));
-        }
-
-        for i in 0..32 {
-            headers.push(format!("ppg_noise_{}", i));
-            headers.push(format!("lpctr_{}", i));
-            headers.push(format!("lplctr_{}", i));
-        }
-
-        headers
+        // S2：表头由通用层 `factory::result_csv` 单点维护，GH3220 与本芯片共用同一份，
+        // 保证两芯片结果 CSV 列完全一致。
+        crate::factory::result_csv::headers()
     }
 
     fn build_csv_row(result: &FactoryTestResult) -> Vec<String> {
+        crate::factory::result_csv::build_row(
+            result.timestamp,
+            &result.overall_result,
+            &result.error_code,
+            &result.device_info,
+            &crate::factory::result_csv::FactoryResultColumns {
+                chip_init_status: result.chip_init_status,
+                uuid: result.uuid.clone(),
+                compute_mode: result.compute_mode,
+                base_noise: result.base_noise.clone(),
+                ppg_noise: result.ppg_noise.clone(),
+                lpctr: result.lpctr.clone(),
+                lplctr: result.lplctr.clone(),
+            },
+        )
+    }
+
+    /// S2 的等价性基准：保留改动前 `build_csv_row` 的原始实现，
+    /// 由 `csv_row_matches_legacy_implementation` 逐列比对，确保上提到
+    /// `factory::result_csv` 后 GH3036 的产测 CSV **逐字节不变**。
+    #[cfg(test)]
+    fn build_csv_row_legacy(result: &FactoryTestResult) -> Vec<String> {
         let datetime = chrono::DateTime::from_timestamp_millis(result.timestamp as i64)
             .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
             .unwrap_or_default();
@@ -3139,6 +3142,66 @@ mod tests {
         assert_eq!(headers[5], "chip_init_status");
         assert_eq!(headers[6], "compute_mode");
         assert_eq!(headers[7], "uuid");
+    }
+
+    /// S2 等价性锁定：上提到 `factory::result_csv` 后，GH3036 的行输出必须
+    /// 与改动前的本地实现**逐列相同**（含空值、NaN、交错顺序、mcu/app 写法）。
+    #[test]
+    fn csv_row_matches_legacy_implementation() {
+        fn sample(
+            compute_mode: FactoryComputeMode,
+            with_nan: bool,
+            short: bool,
+        ) -> FactoryTestResult {
+            let base: Vec<ChannelMeasurement> = (0..4u16)
+                .map(|i| ChannelMeasurement::from_device(i + 10))
+                .collect();
+            let wide = |offset: u16| -> Vec<ChannelMeasurement> {
+                let n = if short { 3 } else { 32 };
+                (0..n)
+                    .map(|i| ChannelMeasurement::from_device(offset + i))
+                    .collect()
+            };
+            let mut ppg = wide(100);
+            if with_nan {
+                ppg[0] = ChannelMeasurement {
+                    computed_value: Some(f64::NAN),
+                    device_value: Some(7),
+                };
+                ppg[1] = ChannelMeasurement {
+                    computed_value: Some(12.5),
+                    device_value: Some(1),
+                };
+                ppg[2] = ChannelMeasurement::failed();
+            }
+            FactoryTestResult {
+                chip_init_status: 1,
+                uuid: vec![0xDE, 0xAD, 0xBE, 0xEF],
+                compute_mode,
+                base_noise: base,
+                ppg_noise: ppg,
+                lpctr: wide(200),
+                lplctr: wide(300),
+                overall_result: "PASS".to_string(),
+                timestamp: 1_700_000_000_000,
+                device_info: "GH3036|fw=1.2.3".to_string(),
+                error_code: String::new(),
+                project_name: "EVT_P1".to_string(),
+            }
+        }
+
+        for mode in [FactoryComputeMode::Mcu, FactoryComputeMode::App] {
+            for with_nan in [false, true] {
+                for short in [false, true] {
+                    let result = sample(mode, with_nan, short);
+                    assert_eq!(
+                        FactoryTestManager::build_csv_row(&result),
+                        FactoryTestManager::build_csv_row_legacy(&result),
+                        "mode={mode:?} nan={with_nan} short={short}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

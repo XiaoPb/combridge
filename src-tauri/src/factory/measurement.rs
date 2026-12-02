@@ -19,10 +19,15 @@ pub enum FactoryComputeMode {
     App,
 }
 
+impl Default for FactoryComputeMode {
+    fn default() -> Self {
+        Self::App
+    }
+}
+
 impl FactoryComputeMode {
     /// CSV / 日志里的小写标识
-    pub fn as_str(&self) -> &'static str {
-        match self {
+    pub fn as_str(&self) -> &'static str {        match self {
             Self::Mcu => "mcu",
             Self::App => "app",
         }

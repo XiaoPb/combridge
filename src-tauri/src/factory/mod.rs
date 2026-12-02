@@ -12,9 +12,11 @@
 
 pub mod ini;
 pub mod measurement;
+pub mod result_csv;
 pub mod threshold;
 
 pub use measurement::{ChannelMeasurement, FactoryComputeMode};
+pub use result_csv::{build_row as build_result_row, headers as result_headers, FactoryResultColumns};
 pub use threshold::{
     ChannelEvaluationResult, ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,
 };

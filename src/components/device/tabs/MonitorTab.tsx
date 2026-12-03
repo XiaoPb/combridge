@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Col, Row } from 'antd';
+import { listen } from '@tauri-apps/api/event';
 import {
   ApartmentOutlined,
   DashboardOutlined,
@@ -17,6 +18,7 @@ import { useGh3220Store } from '../../../stores/gh3220Store';
 import { useGh3220CommandConfig } from '../../../stores/gh3220CommandConfig';
 import { encodeFunctionMask, GH3220_FUNCTION_LIST } from '../../../constants/gh3220Functions';
 import { formatErrorMessage } from '../../../utils/errorMessage';
+import { openSpo2RefWindow } from '../../../utils/spo2RefWindow';
 
 
 /** 指标卡行的图标顺序：与 profile.metrics 的声明顺序一致 */
@@ -48,7 +50,9 @@ const MonitorTab: React.FC = () => {
 const MetricCardRow: React.FC<{
   readings: ReturnType<typeof useDeviceMetrics>['readings'];
   ns: string;
-}> = ({ readings, ns }) => {
+  onHrConfig?: () => void;
+  onSpo2Config?: () => void;
+}> = ({ readings, ns, onHrConfig, onSpo2Config }) => {
   // 显式传 ns：切芯片时 ns 会变，而 useTranslation(ns) 的 ns 只在挂载时解析
   const { t: tRoot } = useTranslation();
   const t = (key: string, options?: Record<string, unknown>) =>
@@ -68,6 +72,8 @@ const MetricCardRow: React.FC<{
                 reading.enumKey ? t(reading.enumKey, { defaultValue: reading.enumKey }) : undefined
               }
               confidenceLabel={t('monitor.confidence', { defaultValue: 'Confidence' })}
+              onConfig={reading.key === 'hr' ? onHrConfig : reading.key === 'spo2' ? onSpo2Config : undefined}
+              configLabel={reading.key === 'hr' ? t('monitor.hrRefConfig') : reading.key === 'spo2' ? t('monitor.spo2RefConfig') : undefined}
             />
           </Col>
         );
@@ -142,12 +148,12 @@ const Gh3220Monitor: React.FC = () => {
     setLocalHint(null);
     void startCapture({
       autoStart: true,
-      autoStop: false,
+      autoStop: true,
       mode: 2,
       slotEn: 0,
       funcMask,
       channelsOverride: capture.channelsOverride ?? null,
-      csvEnabled: true,
+      csvEnabled: null,
     });
   };
 
@@ -226,6 +232,14 @@ const Gh3220Monitor: React.FC = () => {
 
 const Gh3036Monitor: React.FC = () => {
   const { profile } = useDevice();
+  const [hrRefDialogOpen, setHrRefDialogOpen] = useState(false);
+  const [spo2RefValue, setSpo2RefValue] = useState(95);
+  useEffect(() => {
+    const unlisten = listen<{ value: number }>('spo2-ref-updated', (event) => {
+      setSpo2RefValue(event.payload.value);
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
   const { readings } = useDeviceMetrics(profile);
 
   return (
@@ -238,9 +252,16 @@ const Gh3036Monitor: React.FC = () => {
         overflow: 'auto',
       }}
     >
-      <MetricCardRow readings={readings} ns="gh3036" />
-      {/* 波形 + 金标配置入口 + HRV/佩戴状态等专属交互全部保留在既有实现里 */}
-      <Gh3036WaveformArea />
+      <MetricCardRow
+        readings={readings}
+        ns="gh3036"
+        onHrConfig={() => setHrRefDialogOpen(true)}
+        onSpo2Config={() => void openSpo2RefWindow(spo2RefValue)}
+      />
+      <Gh3036WaveformArea
+        hrRefDialogOpen={hrRefDialogOpen}
+        onHrRefDialogOpenChange={setHrRefDialogOpen}
+      />
     </div>
   );
 };

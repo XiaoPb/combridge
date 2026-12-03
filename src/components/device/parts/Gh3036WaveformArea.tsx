@@ -1,10 +1,9 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Card, Empty, Select, Space, Button, InputNumber, Tooltip, Alert, Typography, message } from 'antd';
 import { ClearOutlined, SettingOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
-import { listen } from '@tauri-apps/api/event';
 import { useGh3036Store } from '../../../stores/gh3036Store';
 import MultiLineChart from '../../../pages/Waveform/MultiLineChart';
 import HrRefDeviceDialog from '../../../pages/Gh3036/components/HrRefDeviceDialog';
@@ -27,7 +26,10 @@ const DEFAULT_SAMPLE_RATE_CONFIG: Record<number, number> = {
  * ACC 分组、以及心率金标设备选择弹窗。
  * 指标卡已上移到统一监控页，由 `profile.metrics` 驱动。
  */
-const Gh3036WaveformArea: React.FC = () => {
+const Gh3036WaveformArea: React.FC<{
+  hrRefDialogOpen: boolean;
+  onHrRefDialogOpenChange: (open: boolean) => void;
+}> = ({ hrRefDialogOpen, onHrRefDialogOpenChange }) => {
   const { t } = useTranslation('gh3036');
   const {
     framesData,
@@ -71,28 +73,98 @@ const Gh3036WaveformArea: React.FC = () => {
     }
   };
 
-  const [hrRefDialogOpen, setHrRefDialogOpen] = useState(false);
   const [hrRefMonitoring, setHrRefMonitoring] = useState(false);
-  const [hrRefCollectedCount] = useState(0);
-  const [hrRefCurrentValue] = useState<number | null>(null);
-  const [, setSpo2RefValue] = useState<number>(95);
+  const [hrRefCollectedCount, setHrRefCollectedCount] = useState(0);
+  const [hrRefCurrentValue, setHrRefCurrentValue] = useState<number | null>(null);
+  const statusTimer = useRef<number | null>(null);
+  const mounted = useRef(true);
+  const monitoringRef = useRef(false);
+  const generation = useRef(0);
+  const statusRequestInFlight = useRef(false);
+  const stopRequestedGeneration = useRef<number | null>(null);
+  const operationPending = useRef(false);
 
   useEffect(() => {
-    const unlisten = listen<{ value: number }>('spo2-ref-updated', (event) => {
-      setSpo2RefValue(event.payload.value);
-    });
+    mounted.current = true;
     return () => {
-      unlisten.then((fn) => fn());
+      const activeGeneration = generation.current;
+      mounted.current = false;
+      generation.current += 1;
+      if (statusTimer.current !== null) window.clearInterval(statusTimer.current);
+      if (monitoringRef.current && stopRequestedGeneration.current !== activeGeneration) {
+        void gh3036Api.stopHrRefMonitor().catch(() => undefined);
+      }
     };
   }, []);
 
+  useEffect(() => {
+    if (!hrRefMonitoring) return;
+    const runGeneration = generation.current;
+    statusTimer.current = window.setInterval(() => {
+      if (statusRequestInFlight.current || runGeneration !== generation.current) return;
+      statusRequestInFlight.current = true;
+      void gh3036Api.getHrRefMonitorStatus().then(async (status) => {
+        if (!mounted.current || runGeneration !== generation.current || !monitoringRef.current) return;
+        setHrRefCurrentValue(status.currentHr >= 0 ? status.currentHr : null);
+        setHrRefCollectedCount(status.collectedCount);
+        if (status.collectedCount >= 4 && status.isRunning) {
+          if (stopRequestedGeneration.current === runGeneration) return;
+          stopRequestedGeneration.current = runGeneration;
+          operationPending.current = true;
+          try {
+            await gh3036Api.stopHrRefMonitor();
+          } finally {
+            operationPending.current = false;
+          }
+          if (mounted.current && runGeneration === generation.current) {
+            monitoringRef.current = false;
+            setHrRefMonitoring(false);
+            onHrRefDialogOpenChange(false);
+          }
+        } else if (!status.isRunning) {
+          monitoringRef.current = false;
+          setHrRefMonitoring(false);
+          onHrRefDialogOpenChange(false);
+        }
+      }).catch((err) => {
+        if (mounted.current && runGeneration === generation.current) {
+          console.error('HR reference monitor status failed:', err);
+          if (statusTimer.current !== null) window.clearInterval(statusTimer.current);
+          statusTimer.current = null;
+        }
+      }).finally(() => { statusRequestInFlight.current = false; });
+    }, 250);
+    return () => {
+      if (statusTimer.current !== null) {
+        window.clearInterval(statusTimer.current);
+        statusTimer.current = null;
+      }
+    };
+  }, [hrRefMonitoring, onHrRefDialogOpenChange]);
+
   const handleHrRefDeviceSelect = async (deviceAddress: string) => {
-    setHrRefMonitoring(true);
+    if (operationPending.current) return;
+    const runGeneration = ++generation.current;
+    operationPending.current = true;
+    stopRequestedGeneration.current = null;
+    setHrRefCollectedCount(0);
+    setHrRefCurrentValue(null);
     try {
       await gh3036Api.startHrRefMonitor(deviceAddress);
+      if (!mounted.current || runGeneration !== generation.current) {
+        await gh3036Api.stopHrRefMonitor();
+        return;
+      }
+      monitoringRef.current = true;
+      setHrRefMonitoring(true);
     } catch (err) {
-      setHrRefMonitoring(false);
+      if (runGeneration === generation.current) {
+        monitoringRef.current = false;
+        if (mounted.current) setHrRefMonitoring(false);
+      }
       throw err;
+    } finally {
+      operationPending.current = false;
     }
   };
 
@@ -320,11 +392,23 @@ const Gh3036WaveformArea: React.FC = () => {
       <HrRefDeviceDialog
         open={hrRefDialogOpen}
         onSelect={handleHrRefDeviceSelect}
-        onCancel={() => {
-          setHrRefDialogOpen(false);
-          if (hrRefMonitoring) {
-            gh3036Api.stopHrRefMonitor().catch(console.error);
-            setHrRefMonitoring(false);
+        onCancel={async () => {
+          const activeGeneration = generation.current;
+          generation.current += 1;
+          onHrRefDialogOpenChange(false);
+          setHrRefMonitoring(false);
+          if (monitoringRef.current) {
+            monitoringRef.current = false;
+            if (stopRequestedGeneration.current !== activeGeneration) {
+              operationPending.current = true;
+              try {
+                await gh3036Api.stopHrRefMonitor();
+              } catch (err) {
+                console.error(err);
+              } finally {
+                operationPending.current = false;
+              }
+            }
           }
         }}
         isMonitoring={hrRefMonitoring}
@@ -332,13 +416,6 @@ const Gh3036WaveformArea: React.FC = () => {
         collectedCount={hrRefCollectedCount}
       />
 
-      {/* 金标配置入口（指标卡上的齿轮由 MetricCard 提供，这里保留弹窗触发器） */}
-      <button
-        type="button"
-        hidden
-        onClick={() => setHrRefDialogOpen(true)}
-        aria-hidden="true"
-      />
     </>
   );
 };

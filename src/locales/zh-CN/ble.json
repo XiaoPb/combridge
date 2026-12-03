@@ -176,5 +176,6 @@
     "noAvailableDevice": "暂无可用设备，请先打开串口或连接设备",
     "clickBindHint": "选择协议和设备后点击\"绑定\"按钮",
     "confirmUnbind": "确定要解绑吗？"
-  }
+  },
+  "data": "数据"
 }

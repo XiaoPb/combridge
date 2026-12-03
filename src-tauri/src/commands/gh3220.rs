@@ -241,7 +241,10 @@ pub async fn gh3220_update_preferences(
             .map_err(|e| e.to_error_response())?;
     }
 
-    manager.inner().set_csv_config(prefs.to_csv_config());
+    manager
+        .inner()
+        .set_csv_config(prefs.to_csv_config())
+        .map_err(|e| e.into_combridge().to_error_response())?;
     manager
         .inner()
         .set_debug_tcp_enabled(prefs.debug_tcp.enabled);
@@ -276,6 +279,183 @@ pub async fn gh3220_get_version_types() -> Vec<Gh3220NamedValueDto> {
         Gh3220NamedValueDto { key: "chip", value: v::CHIP, name_zh: "芯片版本", name_en: "Chip" },
         Gh3220NamedValueDto { key: "algo", value: v::ALGO, name_zh: "算法版本", name_en: "Algorithm" },
     ]
+}
+
+/// 单读某一类版本（计划 G2-S2：版本页的「单项刷新」入口）。
+#[tauri::command]
+pub async fn gh3220_read_version(
+    ver_type: u8,
+    manager: State<'_, Gh3220ManagerRef>,
+) -> Result<String, ErrorResponse> {
+    manager
+        .inner()
+        .read_version(ver_type)
+        .await
+        .map_err(|e| crate::error::ComBridgeError::protocol(e.to_string()).to_error_response())
+}
+
+// ---------------------------------------------------------------------------
+// 产测（S5：配置与结果格式对齐 GH3036）
+// ---------------------------------------------------------------------------
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::gh3220::factory::{
+    Gh3220FactoryDriver, Gh3220FactoryProgress, Gh3220FactoryResult, Gh3220ValidateReport,
+};
+
+type Gh3220FactoryRef = Arc<Gh3220FactoryDriver>;
+
+/// 校验产测配置（卡控 YAML + 每个测项能否在配置目录里找到 ini），不触达设备
+#[tauri::command]
+pub async fn gh3220_factory_test_validate_config(
+    config_path: String,
+    config_dir: Option<String>,
+) -> Result<Gh3220ValidateReport, ErrorResponse> {
+    let dir = config_dir.map(PathBuf::from);
+    Ok(Gh3220FactoryDriver::validate(
+        std::path::Path::new(&config_path),
+        dir.as_deref(),
+    ))
+}
+
+/// 解析单个 ini 并返回摘要（预览用，只读）
+#[tauri::command]
+pub async fn gh3220_parse_ini(path: String) -> Result<Gh3220ValidateReport, ErrorResponse> {
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        crate::error::ComBridgeError::io(format!("读取 ini 失败: {e}")).to_error_response()
+    })?;
+    let ini = crate::factory::ini::GhIniConfig::parse(&text).map_err(|e| {
+        crate::error::ComBridgeError::config(format!("ini 解析失败: {e}")).to_error_response()
+    })?;
+
+    Ok(Gh3220ValidateReport {
+        project: Some(ini.product_summary()),
+        total_tests: 0,
+        enabled_tests: 0,
+        resolved_files: ini
+            .tables
+            .iter()
+            .map(|t| format!("[{}] {} 条", t.name, t.regs.len()))
+            .collect(),
+        errors: ini.cross_check(),
+        compute_mode: crate::factory::measurement::FactoryComputeMode::App,
+    })
+}
+
+/// 启动一轮产测（异步阻塞在命令内，前端通过 status 轮询进度）
+///
+/// `config_dir` 是测试配置目录（内含四份 ini）。`compute_mode=mcu` 时不需要，
+/// 前端传空串即可；`app` 模式必填。
+#[tauri::command]
+pub async fn gh3220_factory_test_start(
+    config_path: String,
+    config_dir: String,
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Gh3220FactoryResult, ErrorResponse> {
+    let text = std::fs::read_to_string(&config_path).map_err(|e| {
+        crate::error::ComBridgeError::io(format!("读取产测配置失败: {e}")).to_error_response()
+    })?;
+    let config = crate::gh3036::threshold_config::FactoryThresholdConfig::from_yaml(&text)
+        .map_err(|e| crate::error::ComBridgeError::config(e).to_error_response())?;
+
+    // 前置校验：结构 + 配置文件能否找到。
+    // 空目录按「未指定」处理：mcu 模式不读 ini，validate 里不会因此报错。
+    let config_dir = if config_dir.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(&config_dir))
+    };
+
+    let report =
+        Gh3220FactoryDriver::validate(std::path::Path::new(&config_path), config_dir.as_deref());
+    if !report.errors.is_empty() {
+        return Err(crate::error::ComBridgeError::config(format!(
+            "产测配置校验失败: {}",
+            report.errors.join("; ")
+        ))
+        .to_error_response());
+    }
+
+    Ok(factory
+        .inner()
+        .run(config, config_dir.unwrap_or_default())
+        .await)
+}
+
+/// 请求中止当前产测（在下一次采集轮询时生效）
+#[tauri::command]
+pub async fn gh3220_factory_test_stop(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<(), ErrorResponse> {
+    factory.inner().request_stop();
+    Ok(())
+}
+
+/// 确认已切换测试环境，继续执行（对应 GH3036 的 environment_switch 等待点）
+#[tauri::command]
+pub async fn gh3220_factory_test_continue(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<(), ErrorResponse> {
+    factory.inner().confirm_environment_switch();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn gh3220_factory_test_status(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Gh3220FactoryProgress, ErrorResponse> {
+    Ok(factory.inner().status())
+}
+
+#[tauri::command]
+pub async fn gh3220_factory_test_get_result(
+    factory: State<'_, Gh3220FactoryRef>,
+) -> Result<Option<Gh3220FactoryResult>, ErrorResponse> {
+    Ok(factory.inner().result())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 计划 G2-S1（P0-3）：版本类型目录必须与协议库逐项一致。
+    ///
+    /// 修复前这里手工编成了 demo=0x02 / virtual_reg=0x03 / … / protocol=0x05 …
+    /// 与 `gh_uprotocol::ver_type` 完全不同，导致版本页下拉永远匹配不到表格行，
+    /// 且按目录读版本会全部失败。
+    #[tokio::test]
+    async fn version_type_catalog_matches_protocol_library() {
+        use gh_uprotocol::ver_type as v;
+        let dto = gh3220_get_version_types().await;
+
+        let pairs: Vec<(&str, u8, u8)> = vec![
+            ("fw", dto[0].value, v::FW),
+            ("demo", dto[1].value, v::DEMO),
+            ("virtual_reg", dto[2].value, v::VIRTUAL_REG),
+            ("bootloader", dto[3].value, v::BOOTLOADER),
+            ("protocol", dto[4].value, v::PROTOCOL),
+            ("func_support", dto[5].value, v::FUNC_SUPPORT),
+            ("drv", dto[6].value, v::DRV),
+            ("chip", dto[7].value, v::CHIP),
+            ("algo", dto[8].value, v::ALGO),
+        ];
+        for (key, actual, expected) in pairs {
+            assert_eq!(actual, expected, "{key} 的 ver_type 与协议库不一致");
+        }
+        assert_eq!(dto.len(), 9, "版本类型应为 9 项");
+    }
+
+    /// 目录 key 不能重复（前端用它做 i18n 与表格 key）
+    #[tokio::test]
+    async fn version_type_keys_are_unique() {
+        let dto = gh3220_get_version_types().await;
+        let mut keys: Vec<&str> = dto.iter().map(|d| d.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), dto.len());
+    }
 }
 
 #[derive(serde::Serialize)]

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Card, Form, InputNumber, Button, Space, Select, message, Input } from 'antd';
+import { Card, Form, InputNumber, Button, Space, Select, message, Input, Typography } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useWaveformStore, DEFAULT_BUFFER_CONFIG } from '../../stores/waveformStore';
@@ -51,8 +51,22 @@ const BufferConfigPanel: React.FC = () => {
           <Select
             value={currentBuffer}
             onChange={setCurrentBuffer}
-            placeholder={t('buffer.selectPlaceholder')}
+            placeholder={
+              buffers.length === 0
+                ? t('buffer.selectPlaceholderEmpty')
+                : t('buffer.selectPlaceholder')
+            }
             allowClear
+            // 无缓冲区时给出具体原因，而不是 antd 默认的「暂无数据」
+            disabled={buffers.length === 0}
+            notFoundContent={
+              <div style={{ padding: 8, maxWidth: 240 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('buffer.selectPlaceholderEmpty')}
+                </Typography.Text>
+              </div>
+            }
+            aria-label={t('buffer.selectPlaceholder')}
           >
             {buffers.map((id) => (
               <Select.Option key={id} value={id}>

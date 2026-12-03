@@ -12,13 +12,13 @@ import {
   LineChartOutlined,
   DashboardOutlined,
   HeartOutlined,
-  ExperimentOutlined,
   CloudUploadOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useMenuVisibilityStore, type SidebarMenuKey } from '../../stores/menuVisibilityStore';
-import { usePageTabsStore, type Gh3220TabKey } from '../../stores/pageTabsStore';
+import { usePageTabsStore } from '../../stores/pageTabsStore';
 import { useDashboardStore } from '../../stores/dashboardStore';
+import { CHIP_PROFILES, firstVisibleTab, DEFAULT_CHIP_ID } from '../../devices/registry';
 
 const { Sider } = Layout;
 
@@ -39,7 +39,14 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onCollapse }) => {
   const location = useLocation();
   const { t } = useTranslation('sidebar');
   const { menuVisibility } = useMenuVisibilityStore();
-  const { setWaveformActiveTab, setProtocolActiveTab, setSystemActiveTab, setGh3036ActiveTab, setGh3220ActiveTab, setOtaActiveTab } = usePageTabsStore();
+  const {
+    deviceChip,
+    setWaveformActiveTab,
+    setProtocolActiveTab,
+    setSystemActiveTab,
+    setOtaActiveTab,
+    openDevice,
+  } = usePageTabsStore();
   const { setActiveTabs } = useDashboardStore();
 
   const allMenuItems: SidebarMenuItem[] = [
@@ -68,16 +75,10 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onCollapse }) => {
       label: t('menu.dashboard'),
     },
     {
-      key: '/gh3036',
+      key: '/device',
       visibilityKey: 'gh3036',
       icon: <HeartOutlined />,
-      label: t('menu.gh3036'),
-    },
-    {
-      key: '/gh3220',
-      visibilityKey: 'gh3220',
-      icon: <ExperimentOutlined />,
-      label: t('menu.gh3220'),
+      label: t('menu.device'),
     },
     {
       key: '/ota',
@@ -110,56 +111,50 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, onCollapse }) => {
     .map(({ visibilityKey: _visibilityKey, ...item }) => item);
 
   const handleMenuClick = ({ key }: { key: string }) => {
-    const firstVisibleTab = (moduleKey: keyof typeof menuVisibility.home) =>
+    const firstTabOf = (moduleKey: keyof typeof menuVisibility.home) =>
       Object.entries(menuVisibility.home[moduleKey].tabs).find(([, visible]) => visible)?.[0];
 
     switch (key) {
       case '/dashboard': {
-        const tab = firstVisibleTab('dashboard');
+        const tab = firstTabOf('dashboard');
         if (tab) {
           setActiveTabs([tab as 'dashboard' | 'console' | 'settings' | 'jsonEditor']);
         }
         break;
       }
-      case '/gh3036': {
-        const tab = firstVisibleTab('gh3036');
-        if (tab) {
-          setGh3036ActiveTab(tab as 'config' | 'monitor' | 'version' | 'factory' | 'threshold');
-        }
-        break;
-      }
-      case '/gh3220': {
-        const tab = firstVisibleTab('gh3220');
-        if (tab) {
-          setGh3220ActiveTab(
-            tab as Gh3220TabKey
-          );
-        }
+      case '/device': {
+        // 切芯片在页内进行；进入「设备」时恢复上次使用的芯片与其页签
+        const chip = CHIP_PROFILES.find((p) => p.id === deviceChip) ?? CHIP_PROFILES[0];
+        const moduleKey = chip.id as keyof typeof menuVisibility.home;
+        const tabVisibility = menuVisibility.home[moduleKey]?.tabs as
+          | Record<string, boolean>
+          | undefined;
+        openDevice(chip?.id ?? DEFAULT_CHIP_ID, firstVisibleTab(chip ?? CHIP_PROFILES[0], tabVisibility));
         break;
       }
       case '/ota': {
-        const tab = firstVisibleTab('ota');
+        const tab = firstTabOf('ota');
         if (tab) {
           setOtaActiveTab(tab as 'upgrade' | 'history');
         }
         break;
       }
       case '/protocol': {
-        const tab = firstVisibleTab('protocol');
+        const tab = firstTabOf('protocol');
         if (tab) {
           setProtocolActiveTab(tab as 'editor' | 'bind');
         }
         break;
       }
       case '/waveform': {
-        const tab = firstVisibleTab('waveform');
+        const tab = firstTabOf('waveform');
         if (tab) {
           setWaveformActiveTab(tab as 'realtime' | 'csvLoader');
         }
         break;
       }
       case '/system': {
-        const tab = firstVisibleTab('system');
+        const tab = firstTabOf('system');
         if (tab) {
           setSystemActiveTab(tab as 'info' | 'logs' | 'settings');
         }

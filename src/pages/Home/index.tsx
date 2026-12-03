@@ -30,7 +30,7 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { usePageTabsStore, type Gh3220TabKey } from '../../stores/pageTabsStore';
+import { usePageTabsStore } from '../../stores/pageTabsStore';
 import { useDashboardStore } from '../../stores/dashboardStore';
 import { useMenuVisibilityStore, type HomeMenuKey } from '../../stores/menuVisibilityStore';
 
@@ -60,7 +60,7 @@ interface ModuleCardProps {
 }
 
 interface HomeModule {
-  key: HomeMenuKey;
+  key: HomeMenuKey | 'device';
   icon: React.ReactNode;
   path: string;
   subTabs: SubTab[];
@@ -230,7 +230,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
 const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const { t } = useTranslation('home');
-  const { setWaveformActiveTab, setProtocolActiveTab, setSystemActiveTab, setGh3036ActiveTab, setGh3220ActiveTab, setOtaActiveTab } = usePageTabsStore();
+  const { deviceChip, openDevice, setWaveformActiveTab, setProtocolActiveTab, setSystemActiveTab, setOtaActiveTab } = usePageTabsStore();
   const { setActiveTabs } = useDashboardStore();
   const { menuVisibility } = useMenuVisibilityStore();
 
@@ -256,26 +256,17 @@ const HomePage: React.FC = () => {
       ],
     },
     {
-      key: 'gh3036',
+      // 计划 §5.4.4：GH3036 / GH3220 两张卡合并为一张「设备」卡
+      key: 'device',
       icon: <HeartOutlined />,
-      path: '/gh3036',
+      path: '/device',
       subTabs: [
-        { key: 'config', label: t('modules.gh3036.tabs.config'), icon: <ConfigIcon /> },
-        { key: 'monitor', label: t('modules.gh3036.tabs.monitor'), icon: <MonitorIcon /> },
-        { key: 'version', label: t('modules.gh3036.tabs.version'), icon: <InfoCircleOutlined /> },
-        { key: 'factory', label: t('modules.gh3036.tabs.factory'), icon: <ExperimentOutlined /> },
-        { key: 'threshold', label: t('modules.gh3036.tabs.threshold'), icon: <FileProtectOutlined /> },
-      ],
-    },
-    {
-      key: 'gh3220',
-      icon: <ExperimentOutlined />,
-      path: '/gh3220',
-      subTabs: [
-        { key: 'config', label: t('modules.gh3220.tabs.config'), icon: <ApiOutlined /> },
-        { key: 'monitor', label: t('modules.gh3220.tabs.monitor'), icon: <LineChartOutlined /> },
-        { key: 'version', label: t('modules.gh3220.tabs.version'), icon: <InfoCircleOutlined /> },
-        { key: 'debug', label: t('modules.gh3220.tabs.debug'), icon: <BugOutlined /> },
+        { key: 'config', label: t('modules.device.tabs.config'), icon: <ConfigIcon /> },
+        { key: 'monitor', label: t('modules.device.tabs.monitor'), icon: <MonitorIcon /> },
+        { key: 'version', label: t('modules.device.tabs.version'), icon: <InfoCircleOutlined /> },
+        { key: 'factory', label: t('modules.device.tabs.factory'), icon: <ExperimentOutlined /> },
+        { key: 'threshold', label: t('modules.device.tabs.threshold'), icon: <FileProtectOutlined /> },
+        { key: 'debug', label: t('modules.device.tabs.debug'), icon: <BugOutlined /> },
       ],
     },
     {
@@ -318,12 +309,17 @@ const HomePage: React.FC = () => {
     },
   ];
 
-  const modules = allModules.map((module) => ({
-    ...module,
-    subTabs: module.subTabs.filter((tab) => menuVisibility.home[module.key].tabs[tab.key] ?? true),
-  })).filter((module) => menuVisibility.home[module.key].visible);
+  const visibilityOf = (key: HomeModule['key']) =>
+    key === 'device' ? menuVisibility.home.gh3036 : menuVisibility.home[key];
 
-  const getFirstVisibleTab = (moduleKey: HomeMenuKey) => {
+  const modules = allModules
+    .map((module) => ({
+      ...module,
+      subTabs: module.subTabs.filter((tab) => visibilityOf(module.key)?.tabs[tab.key] ?? true),
+    }))
+    .filter((module) => visibilityOf(module.key)?.visible);
+
+  const getFirstVisibleTab = (moduleKey: HomeModule['key']) => {
     const module = modules.find((item) => item.key === moduleKey);
     return module?.subTabs[0]?.key;
   };
@@ -351,19 +347,10 @@ const HomePage: React.FC = () => {
         }
         break;
       }
-      case '/gh3036': {
+      case '/device': {
         const tab = getFirstVisibleTab('gh3036');
         if (tab) {
-          setGh3036ActiveTab(tab as 'config' | 'monitor' | 'version' | 'factory' | 'threshold');
-        }
-        break;
-      }
-      case '/gh3220': {
-        const tab = getFirstVisibleTab('gh3220');
-        if (tab) {
-          setGh3220ActiveTab(
-            tab as Gh3220TabKey
-          );
+          openDevice(deviceChip, tab);
         }
         break;
       }
@@ -403,13 +390,8 @@ const HomePage: React.FC = () => {
       case '/system':
         setSystemActiveTab(tabKey as 'info' | 'logs' | 'settings');
         break;
-      case '/gh3036':
-        setGh3036ActiveTab(tabKey as 'config' | 'monitor' | 'version' | 'factory' | 'threshold');
-        break;
-      case '/gh3220':
-        setGh3220ActiveTab(
-          tabKey as Gh3220TabKey
-        );
+      case '/device':
+        openDevice(deviceChip, tabKey);
         break;
       case '/dashboard':
         setActiveTabs([tabKey as 'dashboard' | 'console' | 'settings' | 'jsonEditor']);

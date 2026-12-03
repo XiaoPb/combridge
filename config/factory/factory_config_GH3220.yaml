@@ -1,0 +1,158 @@
+# GH3220 产测卡控配置
+#
+# 格式与 `factory_config_GH3036.yaml` 完全一致（同一套字段、同一套语义）。
+# 芯片配置不在这里：每个测项对应的芯片配置由「功能配置工具」导出的 ini 提供，
+# 放在产测页选择的「测试配置目录」里，文件名按测项名匹配：
+#
+#   测试配置目录/
+#   ├── Base_Noise_TEST1_100Hz_1212.ini    → base_noise
+#   ├── PPG_Noise_TEST1_100Hz_1212.ini     → ppg_noise
+#   ├── LPCTR_TEST1_100Hz_1212.ini         → lpctr
+#   └── LPLCTR_TEST1_100Hz_1212.ini        → lplctr
+#
+# 匹配规则：精确名 → 归一化整词（忽略大小写与下划线）→ 别名。
+# `lpctr` 不会误命中 `LPLCTR_*.ini`。厂商 ini 含产品识别信息，**不要提交进仓库**。
+#
+# ⚠️ 阈值目前是**占位值**（标 TODO(spec)），请由硬件/算法同事按规格替换后再上线。
+#
+# 执行流程（与 GH3036 一致）：
+#   Prepare → ChipInit → Uuid → BaseNoise → PpgNoise → Lpctr
+#   → EnvironmentSwitch(等待人工换环境) → Lplctr → Cleanup
+
+project: "GH3220"
+version: "1.0"
+chip: gh3220
+
+# 计算模式
+#   app（缺省）= 宿主从 0x0B 原始帧自己统计。需要「测试配置目录」里的 4 份 ini，
+#                由 ComBridge 解析后经 0xA1 下发给芯片。
+#   mcu         = 固件自己统计并返回结果。走固件内置的 MPT（0x80..0x83），
+#                寄存器表由固件按索引选择，**不需要 ini**，也不需要「测试配置目录」。
+#
+# mcu 模式的差异（固件为准）：
+#   - 通道数由固件编译期配置决定（如 CONFIG_FACTORY_PPG_NOISE_NUM=24），
+#     与下面 tests.*.channels 不一致时会在结果 notes 里提示，但不会报错。
+#   - CHIP UID 会有真实数据（app 模式下该列为空）。
+#   - 单项采样时长由固件控制（噪声 3.0s / CTR 1.5s），脚本不用管。
+compute_mode: app
+description: "GH3220 产测卡控配置"
+
+global:
+  default_operator: "lt"
+  fail_action: "stop"
+
+tests:
+  # ───────────────────────────── 芯片初始化 ─────────────────────────────
+  chip_init:
+    enabled: true
+    mode: 1
+    channels: 1
+    unit: status
+    description: "读取固件/协议/芯片版本并确认链路正常"
+    global_threshold:
+      operator: eq
+      value: 1
+
+  # ─────────────────────────────── CHIP UID ───────────────────────────────
+  # 决策 E4：GH3220 暂不支持读取 UID。测项与结果 CSV 列都保留，值留空，
+  # **不参与 PASS/FAIL**，后续实现读取后直接填值即可。
+  chip_uid:
+    enabled: true
+    mode: 2
+    description: "预留：GH3220 暂无 UID 读取手段，不参与判定"
+
+  # ────────────────────────────── 基底噪声 ──────────────────────────────
+  base_noise:
+    enabled: true
+    mode: 4
+    channels: 4
+    description: "底噪测试（对应 Base_Noise_*.ini）"
+    unit: "uV"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+      timeout_ms: 10000
+    global_threshold:
+      operator: "lt"
+      value: 100                    # TODO(spec)
+      description: "所有通道底噪应小于100 uV"
+    channel_rules:
+      - channels: [0, 1]
+        operator: "lt"
+        value: 50                   # TODO(spec)
+        description: "通道0-1底噪应小于50 uV"
+
+  # ────────────────────────────── PPG 噪声 ──────────────────────────────
+  ppg_noise:
+    enabled: true
+    mode: 8
+    channels: 8
+    description: "PPG噪声测试（对应 PPG_Noise_*.ini）"
+    unit: "uV"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+      timeout_ms: 10000
+    global_threshold:
+      operator: "lt"
+      value: 200                    # TODO(spec)
+      description: "所有通道PPG噪声应小于200 uV"
+    channel_rules:
+      - channels: [0, 1, 2]
+        operator: "lt"
+        value: 150                  # TODO(spec)
+        description: "通道0-2 PPG噪声应小于150 uV"
+
+  # ──────────────────────────────── LPCTR ────────────────────────────────
+  lpctr:
+    enabled: true
+    mode: 16
+    channels: 32
+    description: "LPCTR测试（对应 LPCTR_*.ini）"
+    unit: "nA/mA"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      timeout_ms: 10000
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 1000]              # TODO(spec)
+      description: "所有通道LPCTR应在0-1000范围"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4]
+        operator: "range"
+        range: [100, 800]           # TODO(spec)
+        description: "通道0-4 LPCTR应在100-800范围"
+
+  # ──────────────────────────────── LPLCTR ────────────────────────────────
+  lplctr:
+    enabled: true
+    mode: 32
+    channels: 32
+    description: "LPLCTR测试（对应 LPLCTR_*.ini）"
+    unit: "nA/mA"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      timeout_ms: 10000
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 2000]              # TODO(spec)
+      description: "所有通道LPLCTR应在0-2000范围"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        operator: "range"
+        range: [100, 1500]          # TODO(spec)
+        description: "通道0-9 LPLCTR应在100-1500范围"

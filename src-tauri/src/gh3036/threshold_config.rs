@@ -2,123 +2,18 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tracing::{error, info, warn};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ThresholdOperator {
-    #[default]
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-    Range,
-    /// 仅要求读到有效值，不比对数值大小。
-    /// 用于量纲尚未标定或测试环境受限的测试项（如 MCU 模式下的 LPCTR），
-    /// 待标定完成后应改回 `range` 恢复严格卡控。
-    Present,
-}
+use crate::factory::measurement::FactoryComputeMode;
 
-impl ThresholdOperator {
-    pub fn display_symbol(&self) -> &'static str {
-        match self {
-            Self::Lt => "<",
-            Self::Le => "≤",
-            Self::Gt => ">",
-            Self::Ge => "≥",
-            Self::Eq => "=",
-            Self::Ne => "≠",
-            Self::Range => "∈",
-            Self::Present => "present",
-        }
-    }
+/// 阈值算子（S5：统一到 `crate::factory::threshold`，两芯片共享同一类型）
+pub use crate::factory::threshold::ThresholdOperator;
 
-    pub fn evaluate(&self, value: f64, threshold: &ThresholdConfig) -> bool {
-        match self {
-            Self::Lt => threshold.value.is_some_and(|t| value < t),
-            Self::Le => threshold.value.is_some_and(|t| value <= t),
-            Self::Gt => threshold.value.is_some_and(|t| value > t),
-            Self::Ge => threshold.value.is_some_and(|t| value >= t),
-            Self::Eq => threshold.value == Some(value),
-            Self::Ne => threshold.value.is_some_and(|t| value != t),
-            Self::Range => threshold
-                .range
-                .is_some_and(|r| value >= r[0] && value <= r[1]),
-            // 调用方用 `value.is_some_and(...)` 兜底，缺测仍判失败，
-            // 这里只需放行任何已读到的数值。
-            Self::Present => true,
-        }
-    }
-}
+/// 阈值配置（S5：统一到 `crate::factory::threshold`，两芯片共享同一类型）
+///
+/// 这里保留 `pub use` 是为了既有引用路径与序列化行为不变。
+pub use crate::factory::threshold::ThresholdConfig;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ThresholdConfig {
-    pub operator: ThresholdOperator,
-    pub value: Option<f64>,
-    pub range: Option<[f64; 2]>,
-    pub description: Option<String>,
-}
-
-impl ThresholdConfig {
-    pub fn to_display_text(&self, unit: &str) -> String {
-        match self.operator {
-            ThresholdOperator::Present => "requires a reading".to_string(),
-            ThresholdOperator::Range => {
-                if let Some(range) = self.range {
-                    format!("{} ≤ value ≤ {} {}", range[0], range[1], unit)
-                } else {
-                    String::new()
-                }
-            }
-            _ => {
-                if let Some(v) = self.value {
-                    format!("value {} {} {}", self.operator.display_symbol(), v, unit)
-                } else {
-                    String::new()
-                }
-            }
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        match self.operator {
-            // Present 不使用 value/range，无需额外字段。
-            ThresholdOperator::Present => {}
-            ThresholdOperator::Range => {
-                if self.range.is_none() {
-                    return Err("Range operator requires range field".to_string());
-                }
-                if let Some(r) = self.range {
-                    if r[0] > r[1] {
-                        return Err(format!("Invalid range: min({}) > max({})", r[0], r[1]));
-                    }
-                }
-            }
-            _ => {
-                if self.value.is_none() {
-                    return Err(format!("{:?} operator requires value field", self.operator));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChannelRule {
-    pub channels: Vec<usize>,
-    #[serde(flatten)]
-    pub threshold: ThresholdConfig,
-}
-
-impl ChannelRule {
-    pub fn validate(&self) -> Result<(), String> {
-        if self.channels.is_empty() {
-            return Err("channels list cannot be empty".to_string());
-        }
-        self.threshold.validate()
-    }
-}
+/// 通道规则（S5：统一到 `crate::factory::threshold`）
+pub use crate::factory::threshold::ChannelRule;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TestItemConfig {
@@ -273,10 +168,21 @@ pub struct FactoryThresholdConfig {
     pub chip: Option<String>,
     #[serde(default)]
     pub global: Option<GlobalConfig>,
+    /// 计算模式：`app`（宿主统计原始帧）或 `mcu`（固件自算，逐项拉取结果）
+    ///
+    /// 缺省 `app`，保持既有配置兼容。GH3220 的 `mcu` 走固件 MPT（0x80..0x83）；
+    /// GH3036 的 `mcu` 走 RPC 的 `FS`/`FG`。
+    #[serde(default)]
+    pub compute_mode: Option<FactoryComputeMode>,
     pub tests: TestsConfig,
 }
 
 impl FactoryThresholdConfig {
+    /// 取计算模式，缺省按宿主侧统计
+    pub fn compute_mode(&self) -> FactoryComputeMode {
+        self.compute_mode.unwrap_or_default()
+    }
+
     pub fn from_yaml(yaml_str: &str) -> Result<Self, String> {
         serde_yaml::from_str(yaml_str).map_err(|e| format!("Failed to parse YAML: {}", e))
     }
@@ -780,6 +686,44 @@ pub fn generate_error_codes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `compute_mode` 缺省必须是 app —— 既有配置文件里没有这个字段，
+    /// 一旦缺省变成 mcu，所有现存产测都会走固件路径而失败。
+    #[test]
+    fn compute_mode_defaults_to_app_and_parses_both() {
+        let without = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(without.compute_mode(), FactoryComputeMode::App);
+        assert!(without.compute_mode.is_none(), "缺省时字段应为 None");
+
+        let app = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+compute_mode: app
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(app.compute_mode(), FactoryComputeMode::App);
+
+        let mcu = FactoryThresholdConfig::from_yaml(
+            r#"
+project: P
+version: "1"
+compute_mode: mcu
+tests: {}
+"#,
+        )
+        .unwrap();
+        assert_eq!(mcu.compute_mode(), FactoryComputeMode::Mcu);
+    }
 
     fn test_config_with_threshold(enabled: bool, maximum: u16) -> TestItemConfig {
         TestItemConfig {

@@ -5,7 +5,8 @@
     "monitor": "数据监控",
     "version": "版本信息",
     "factory": "产测",
-    "threshold": "产测配置生成"
+    "threshold": "产测配置生成",
+    "debug": "调试"
   },
   "errors": {
     "initialize": "初始化 GH3036 失败",
@@ -30,8 +31,8 @@
     "spo2": "血氧",
     "hrv": "心率变异性",
     "hrvRri": "RRI",
-    "hrvRriCount": "RRI数量",
-    "adt": "佩戴状态",
+    "hrvRriCount": "RRI 数量",
+    "adt": "佩戴检测",
     "gnadt": "活体检测",
     "ipdPaChart": "IPD/PA 数据趋势",
     "rawdataChart": "Rawdata 数据趋势",
@@ -90,7 +91,28 @@
     "hrRefCollecting": "采集中",
     "hrRefCurrentHr": "当前心率",
     "hrRefCollected": "已采集",
-    "hrRefRefresh": "刷新列表"
+    "hrRefRefresh": "刷新列表",
+    "notConnected": "设备未连接，请先在配置页连接",
+    "functionOff": "未开启",
+    "hrSnr": "SNR",
+    "spo2RValue": "R 值",
+    "adtDefault": "默认",
+    "adtWorn": "佩戴中",
+    "adtOff": "已脱落",
+    "adtNotAlive": "非活体",
+    "streamStalledTitle": "设备已停止发送数据",
+    "streamStalledDesc": "波形已定格，但连接仍在。可能是设备端测量被自动停止或采样管线异常，请检查设备后重新开始采样。",
+    "hrvConfidence0": "不可信",
+    "hrvConfidence25": "较低",
+    "hrvConfidence75": "较高",
+    "hrvConfidence100": "可信",
+    "selectFunctionEmpty": "暂无可用功能：开始产测/采样后，收到数据的功能会自动出现",
+    "startCapture": "开始采样",
+    "stopCapture": "停止采样",
+    "selectFunctionsFirst": "请先在配置页勾选要采集的功能",
+    "samplingStarted": "已开始采样",
+    "samplingStopped": "已停止采样",
+    "samplingFailed": "采样命令执行失败，详情见错误信息"
   },
   "version": {
     "title": "设备版本信息",
@@ -200,7 +222,13 @@
     "quickConnectNotFound": "未找到匹配设备",
     "quickConnectTargetRequired": "请填写蓝牙名称或 MAC",
     "quickConnectUuidMissing": "未在设备特征中找到配置的 TX/RX UUID",
-    "quickConnectUnnamed": "未命名设备"
+    "quickConnectUnnamed": "未命名设备",
+    "placeholderTitle": "{{chip}} 产测功能尚未接入",
+    "placeholderHint": "页面位置已预留；接入后本页无需改动结构即可使用。",
+    "prerequisites": "接入所需的前置条件",
+    "prereqThreshold": "卡控配置",
+    "prereqRegisters": "寄存器配置文件",
+    "prereqDir": "产测工作目录"
   },
   "threshold": {
     "title": "产测配置生成",
@@ -246,5 +274,24 @@
       "present": "仅校验有读数"
     },
     "presentHint": "该测试项只校验是否读到数值，不做上下限卡控；量纲标定完成后请改回“范围内”。"
+  },
+  "channel": {
+    "serial": "串口",
+    "ble": "蓝牙",
+    "tcp": "TCP 调试"
+  },
+  "debug": {
+    "sections": {
+      "raw": "调试信息"
+    },
+    "initialized": "已初始化",
+    "running": "采集中",
+    "yes": "是",
+    "no": "否",
+    "txChannel": "发送通道",
+    "rxChannel": "接收通道",
+    "rpcKeys": "RPC 键",
+    "workMode": "工作模式",
+    "selectedFunctions": "已选功能"
   }
 }

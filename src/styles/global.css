@@ -881,9 +881,32 @@ pre {
   display: flex;
   align-items: center;
   flex: 1;
+  /* flex 子项默认 min-width:auto，会被内容撑到自然宽度；
+     设为 0 才能真正收缩，否则窄窗口下页签被 .title-bar-right 盖住且点不到。 */
+  min-width: 0;
   gap: 2px;
   padding: 0 8px;
   overflow: hidden;
+}
+
+/* 设备页标题栏：芯片切换器 + 页签的外层排布容器。
+   芯片切换器固定宽度，页签区自适应并承载横向滚动。
+   overflow 必须裁剪：否则窄窗口下页签会溢出到 .title-bar-right 底下，
+   看起来被"挡住"，既看不见也点不到。 */
+.title-bar-leading {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+/* 芯片切换器不参与压缩：宁可让页签滚动，也不要把切换器挤变形 */
+.title-bar-leading > .ant-segmented {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .title-tabs-container,
@@ -892,8 +915,12 @@ pre {
   flex-direction: row;
   align-items: center;
   gap: 2px;
+  /* 横向可滚动 + 可收缩：窄窗口下页签不会被裁掉或压住 */
+  min-width: 0;
+  flex: 1;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
 }
 
 .title-tabs-container::-webkit-scrollbar,
@@ -901,7 +928,9 @@ pre {
   height: 0;
 }
 
+/* 页签本身不压缩（保持可读），由容器滚动承载 */
 .title-bar-tab {
+  flex: 0 0 auto;
   padding: 4px 12px;
   border-radius: var(--border-radius);
   cursor: pointer;
@@ -1154,4 +1183,68 @@ html[lang="en"] .splash-loading span[data-i18n="en"] {
 
 .chart-context-menu-item:hover {
   background: var(--hover-bg);
+}
+
+/* ==========================================================================
+   可访问性基线（计划 §6.2 / better-interface F2 / F3 / F5）
+   ========================================================================== */
+
+/* 键盘焦点必须可见：全站原先 outline / focus-visible 均为 0 处 */
+:where(button, a, [role='tab'], [role='button'], input, select, textarea, .ant-menu-item):focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+/* 页签以 <button role="tab"> 渲染后，去掉默认按钮外观 */
+button.title-bar-tab {
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+button.title-bar-tab:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+button.title-bar-tab.active {
+  background: var(--item-active-bg);
+  color: var(--primary-color);
+}
+
+/* 语言切换按钮改 <button> 后保持原有圆形图标外观 */
+button.lang-btn {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 尊重系统「减少动态效果」偏好。
+ *
+ * ⚠️ 不能对 * 统一压缩 animation/transition 时长：
+ * AntD 6 的弹层（Select 下拉、Tooltip、Dropdown…）依赖 rc-trigger 的
+ * 入场动画结束回调来设置最终定位；把时长改成 0.01ms 会让定位停留在
+ * 测量位（-12800, -8000），表现为「点开下拉只是文字变浅，菜单看不见」。
+ * Windows 若开启「减少动画」，系统会报告 prefers-reduced-motion: reduce，
+ * 该问题就会在所有 Select 上出现。
+ *
+ * 因此只对「纯装饰性、且不参与弹层定位」的动画做豁免，弹层动画保持默认。
+ */
+@media (prefers-reduced-motion: reduce) {
+  .splash-screen,
+  .splash-icon,
+  .spinner-ring,
+  .tab-close-btn {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  html {
+    scroll-behavior: auto !important;
+  }
 }

@@ -39,6 +39,12 @@ const MCU_COLLECT_MS: u64 = 3_000;
 /// 停止 TEST1 后留给芯片整理结果的时间。
 const MCU_SETTLE_MS: u64 = 1_000;
 
+/// 产测结果文件名里的芯片段（计划 G1-S4）。
+///
+/// 两个芯片的 `project` 可能同名，没有芯片段会把不同列结构的产测结果
+/// 追加进同一个文件。与 `gh3220` 侧使用的小写 chip id 保持一致。
+const GH3036_CHIP_ID: &str = "gh3036";
+
 fn zero_uuid_bytes() -> Vec<u8> {
     vec![0; 32]
 }
@@ -2768,21 +2774,63 @@ impl FactoryTestManager {
 
     /// 产测结果 CSV 的落盘路径（与 [`Self::save_result_to_csv`] 保持一致）。
     ///
-    /// 供 MCP 等调用方在拿到产测结果后回传文件位置，避免重复实现路径规则。
+    /// 规则（计划 G1-S4）：
+    /// - 目录跟随用户配置的 CSV 输出根目录：`<output_dir>/factory/`
+    /// - 文件名带芯片段：`factory_<chip>_<project>_<YYYY-MM-DD>.csv`
+    ///
+    /// 芯片段是必需的：两个芯片的 `project` 可能同名（都叫 `EVT_P1`），
+    /// 没有芯片段会把两套列结构的产测结果追加进同一个文件。
+    pub fn result_csv_path_with_root(
+        chip: &str,
+        project_name: &str,
+        root: &std::path::Path,
+    ) -> std::path::PathBuf {
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        root.join("factory")
+            .join(format!("factory_{}_{}_{}.csv", chip, project_name, today))
+    }
+
+    /// 兼容旧调用：使用当前 CSV 配置的根目录 + `gh3036` 芯片段。
     pub fn csv_path_for_project(project_name: &str) -> Result<std::path::PathBuf, String> {
-        let exe_dir = std::env::current_exe()
+        let root = Self::csv_root();
+        Ok(Self::result_csv_path_with_root(
+            GH3036_CHIP_ID,
+            project_name,
+            &root,
+        ))
+    }
+
+    /// 产测结果所在的 CSV 根目录，与数据 CSV 共用同一份配置。
+    ///
+    /// `output_dir` 为空时回落到 `<exe>/data`（与 CSV 数据文件的默认值一致）。
+    fn csv_root() -> std::path::PathBuf {
+        let configured = super::csv_output_root();
+        let trimmed = configured.trim();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed);
+        }
+        std::env::current_exe()
             .ok()
             .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
-            .ok_or("获取可执行文件目录失败")?;
+            .map(|dir| dir.join("data"))
+            .unwrap_or_else(|| std::path::PathBuf::from("data"))
+    }
 
+    /// 旧版（无芯片段）的结果路径，仅用于读取回落。
+    fn legacy_result_csv_path(project_name: &str) -> std::path::PathBuf {
         let today = Local::now().format("%Y-%m-%d").to_string();
-        Ok(exe_dir
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
             .join("data")
             .join("factory")
-            .join(format!("factory_{}_{}.csv", project_name, today)))
+            .join(format!("factory_{}_{}.csv", project_name, today))
     }
 
     /// 最近一次产测结果的 CSV 路径；无结果时为 `None`。
+    ///
+    /// 新路径不存在时会回落到旧路径（只读），升级前的历史结果仍可被找到。
     pub fn result_csv_path(&self) -> Option<std::path::PathBuf> {
         let project = {
             let guard = self.result.lock();
@@ -2793,12 +2841,23 @@ impl FactoryTestManager {
                 result.project_name.clone()
             }
         };
-        Self::csv_path_for_project(&project).ok()
+        let current = Self::csv_path_for_project(&project).ok()?;
+        if current.exists() {
+            return Some(current);
+        }
+        let legacy = Self::legacy_result_csv_path(&project);
+        if legacy.exists() {
+            warn!(
+                "[FactoryTest] 结果文件不在新路径，回落读取旧路径: {}",
+                legacy.display()
+            );
+            return Some(legacy);
+        }
+        Some(current)
     }
 
     fn save_result_to_csv(result: &FactoryTestResult, project_name: &str) -> Result<(), String> {
-        let file_path = Self::csv_path_for_project(project_name)?;
-        if let Some(parent) = file_path.parent() {
+        let file_path = Self::csv_path_for_project(project_name)?;        if let Some(parent) = file_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败: {}", e))?;
         }
 
@@ -2834,31 +2893,34 @@ impl FactoryTestManager {
     }
 
     fn generate_csv_headers() -> Vec<String> {
-        let mut headers: Vec<String> = vec![
-            "timestamp".to_string(),
-            "datetime".to_string(),
-            "overall_result".to_string(),
-            "error_code".to_string(),
-            "device_info".to_string(),
-            "chip_init_status".to_string(),
-            "compute_mode".to_string(),
-            "uuid".to_string(),
-        ];
-
-        for i in 0..4 {
-            headers.push(format!("base_noise_{}", i));
-        }
-
-        for i in 0..32 {
-            headers.push(format!("ppg_noise_{}", i));
-            headers.push(format!("lpctr_{}", i));
-            headers.push(format!("lplctr_{}", i));
-        }
-
-        headers
+        // S2：表头由通用层 `factory::result_csv` 单点维护，GH3220 与本芯片共用同一份，
+        // 保证两芯片结果 CSV 列完全一致。
+        crate::factory::result_csv::headers()
     }
 
     fn build_csv_row(result: &FactoryTestResult) -> Vec<String> {
+        crate::factory::result_csv::build_row(
+            result.timestamp,
+            &result.overall_result,
+            &result.error_code,
+            &result.device_info,
+            &crate::factory::result_csv::FactoryResultColumns {
+                chip_init_status: result.chip_init_status,
+                uuid: result.uuid.clone(),
+                compute_mode: result.compute_mode,
+                base_noise: result.base_noise.clone(),
+                ppg_noise: result.ppg_noise.clone(),
+                lpctr: result.lpctr.clone(),
+                lplctr: result.lplctr.clone(),
+            },
+        )
+    }
+
+    /// S2 的等价性基准：保留改动前 `build_csv_row` 的原始实现，
+    /// 由 `csv_row_matches_legacy_implementation` 逐列比对，确保上提到
+    /// `factory::result_csv` 后 GH3036 的产测 CSV **逐字节不变**。
+    #[cfg(test)]
+    fn build_csv_row_legacy(result: &FactoryTestResult) -> Vec<String> {
         let datetime = chrono::DateTime::from_timestamp_millis(result.timestamp as i64)
             .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
             .unwrap_or_default();
@@ -2917,23 +2979,9 @@ impl FactoryTestManager {
         values.iter().copied().map(f64::from).map(Some).collect()
     }
 
+    #[cfg(test)]
     fn pad_channels(data: &[ChannelMeasurement], max_count: usize) -> Vec<String> {
-        let mut result: Vec<String> = data.iter().map(Self::csv_measurement).collect();
-
-        while result.len() < max_count {
-            result.push(String::new());
-        }
-
-        result
-    }
-
-    fn csv_measurement(measurement: &ChannelMeasurement) -> String {
-        measurement
-            .computed_value
-            .filter(|value| value.is_finite())
-            .map(|value| value.to_string())
-            .or_else(|| measurement.device_value.map(|value| value.to_string()))
-            .unwrap_or_default()
+        crate::factory::result_csv::pad_channels(data, max_count)
     }
 
     fn publish_progress(
@@ -3018,6 +3066,27 @@ mod tests {
     use super::super::threshold_config::{GlobalConfig, TestsConfig};
     use super::*;
 
+    /// 计划 G1-S4：结果 CSV 路径必须带芯片段
+    #[test]
+    fn factory_result_path_includes_chip_segment() {
+        let root = std::path::Path::new("D:/ComBridge/data");
+        let path = FactoryTestManager::result_csv_path_with_root("gh3036", "EVT_P1", root);
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+
+        assert!(name.starts_with("factory_gh3036_EVT_P1_"), "实际: {name}");
+        assert!(name.ends_with(".csv"), "实际: {name}");
+        assert_eq!(path.parent().unwrap(), root.join("factory"));
+    }
+
+    /// 同 project、不同 chip 不能落到同一文件（否则两套列结构会串在一起）
+    #[test]
+    fn different_chips_do_not_share_result_file() {
+        let root = std::path::Path::new("D:/ComBridge/data");
+        let gh3036 = FactoryTestManager::result_csv_path_with_root("gh3036", "EVT_P1", root);
+        let gh3220 = FactoryTestManager::result_csv_path_with_root("gh3220", "EVT_P1", root);
+        assert_ne!(gh3036, gh3220);
+    }
+
     fn item(enabled: bool) -> TestItemConfig {
         TestItemConfig {
             enabled,
@@ -3034,21 +3103,21 @@ mod tests {
     #[test]
     fn csv_prefers_computed_device_then_empty() {
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement {
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement {
                 computed_value: Some(1.25),
                 device_value: Some(9),
             }),
             "1.25"
         );
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement {
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement {
                 computed_value: None,
                 device_value: Some(9),
             }),
             "9"
         );
         assert_eq!(
-            FactoryTestManager::csv_measurement(&ChannelMeasurement::failed()),
+            crate::factory::result_csv::csv_measurement(&ChannelMeasurement::failed()),
             ""
         );
     }
@@ -3059,6 +3128,66 @@ mod tests {
         assert_eq!(headers[5], "chip_init_status");
         assert_eq!(headers[6], "compute_mode");
         assert_eq!(headers[7], "uuid");
+    }
+
+    /// S2 等价性锁定：上提到 `factory::result_csv` 后，GH3036 的行输出必须
+    /// 与改动前的本地实现**逐列相同**（含空值、NaN、交错顺序、mcu/app 写法）。
+    #[test]
+    fn csv_row_matches_legacy_implementation() {
+        fn sample(
+            compute_mode: FactoryComputeMode,
+            with_nan: bool,
+            short: bool,
+        ) -> FactoryTestResult {
+            let base: Vec<ChannelMeasurement> = (0..4u16)
+                .map(|i| ChannelMeasurement::from_device(i + 10))
+                .collect();
+            let wide = |offset: u16| -> Vec<ChannelMeasurement> {
+                let n = if short { 3 } else { 32 };
+                (0..n)
+                    .map(|i| ChannelMeasurement::from_device(offset + i))
+                    .collect()
+            };
+            let mut ppg = wide(100);
+            if with_nan {
+                ppg[0] = ChannelMeasurement {
+                    computed_value: Some(f64::NAN),
+                    device_value: Some(7),
+                };
+                ppg[1] = ChannelMeasurement {
+                    computed_value: Some(12.5),
+                    device_value: Some(1),
+                };
+                ppg[2] = ChannelMeasurement::failed();
+            }
+            FactoryTestResult {
+                chip_init_status: 1,
+                uuid: vec![0xDE, 0xAD, 0xBE, 0xEF],
+                compute_mode,
+                base_noise: base,
+                ppg_noise: ppg,
+                lpctr: wide(200),
+                lplctr: wide(300),
+                overall_result: "PASS".to_string(),
+                timestamp: 1_700_000_000_000,
+                device_info: "GH3036|fw=1.2.3".to_string(),
+                error_code: String::new(),
+                project_name: "EVT_P1".to_string(),
+            }
+        }
+
+        for mode in [FactoryComputeMode::Mcu, FactoryComputeMode::App] {
+            for with_nan in [false, true] {
+                for short in [false, true] {
+                    let result = sample(mode, with_nan, short);
+                    assert_eq!(
+                        FactoryTestManager::build_csv_row(&result),
+                        FactoryTestManager::build_csv_row_legacy(&result),
+                        "mode={mode:?} nan={with_nan} short={short}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -3083,6 +3212,7 @@ mod tests {
                 fail_action,
                 ..GlobalConfig::default()
             }),
+            compute_mode: None,
             tests: TestsConfig {
                 chip_init: None,
                 chip_uid: None,

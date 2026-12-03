@@ -442,7 +442,7 @@ impl GlobalContext {
             .count()
     }
 
-    fn get_csv_config(&self) -> CsvConfig {
+    pub(crate) fn get_csv_config(&self) -> CsvConfig {
         self.csv_config.lock().clone()
     }
 
@@ -644,6 +644,12 @@ impl GlobalContext {
 
 static CALLBACK_CONTEXT: once_cell::sync::Lazy<GlobalContext> =
     once_cell::sync::Lazy::new(GlobalContext::new);
+
+/// 产测结果路径需要与数据 CSV 共用同一根目录，这里只暴露一份只读查询，
+/// 避免把整个 `GlobalContext` 提升为 `pub(crate)`（会触发 private_interfaces）。
+pub(crate) fn csv_output_root() -> String {
+    CALLBACK_CONTEXT.get_csv_config().output_dir
+}
 
 static EVENTS_SUBSCRIBED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

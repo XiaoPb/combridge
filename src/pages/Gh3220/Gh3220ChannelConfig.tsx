@@ -18,14 +18,13 @@ import {
 import {
   ApiOutlined,
   DisconnectOutlined,
-  FolderOpenOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { useGh3220Store } from '../../stores/gh3220Store';
 import { useGh3220CommandConfig } from '../../stores/gh3220CommandConfig';
+import CsvSettingsCard from '../../components/device/parts/CsvSettingsCard';
 import { useBleStore } from '../../stores/bleStore';
 import { useConnectedDevices } from '../../hooks/useConnectedDevices';
 import { bleApi } from '../../api/tauri';
@@ -112,7 +111,6 @@ const Gh3220ChannelConfig: React.FC = () => {
   const [devices, setDevices] = useState<BleDeviceInfo[]>([]);
   const [scanning, setScanning] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [outputDir, setOutputDir] = useState('');
 
   /** 只改语义值，同时标记「用户手动改过」，避免被真机值回填覆盖 */
   const patchConfig = (partial: Partial<typeof cfg>) => {
@@ -137,7 +135,10 @@ const Gh3220ChannelConfig: React.FC = () => {
   }, [legacyApplied]);
 
   useEffect(() => {
-    if (preferences) setOutputDir(preferences.csv.outputDir);
+    if (preferences) {
+      // CSV 目录已迁移到两芯片共用配置（CsvSettingsCard 自行加载），这里不再镜像
+      void preferences;
+    }
   }, [preferences]);
 
   const connected = status.state !== 'disconnected' && status.state !== 'connecting';
@@ -297,24 +298,11 @@ const Gh3220ChannelConfig: React.FC = () => {
     message.info(t('connect.disconnected'));
   };
 
-  const handleSelectCsvDir = async () => {
-    try {
-      const selected = await open({ directory: true, multiple: false });
-      if (selected && typeof selected === 'string') setOutputDir(selected);
-    } catch (err) {
-      message.error(formatErrorMessage(err, t('channel.dirFailed')));
-    }
-  };
-
-  const handleSaveCsv = async () => {
+  const handleSaveCapturePrefs = async () => {
     if (!preferences) return;
     try {
       await savePreferences({
-        csv: {
-          enabled: cfg.csvEnabled === 'true',
-          outputDir,
-          idleCloseSecs: encodeBoundedNumber(cfg.idleCloseSecs) ?? 10,
-        },
+        csv: preferences.csv,
         capture: {
           channelsOverride: encodeBoundedNumber(cfg.channelsOverride),
           autoStop: cfg.autoStop === 'true',
@@ -551,40 +539,10 @@ const Gh3220ChannelConfig: React.FC = () => {
       <Col span={8}>
         <div style={sectionStyle}>
           <div style={labelStyle}>{t('channel.csvSave')}</div>
-          <Space direction="vertical" style={{ width: '100%' }} size={8}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 12 }}>{t('capture.csvEnabled')}</Text>
-              <Switch
-                size="small"
-                checked={cfg.csvEnabled === 'true'}
-                onChange={(checked) => patchConfig({ csvEnabled: String(checked) })}
-              />
-            </div>
-            <Space.Compact style={{ width: '100%' }}>
-              <Input
-                size="small"
-                value={outputDir}
-                onChange={(e) => setOutputDir(e.target.value)}
-                placeholder={t('capture.outputDir')}
-              />
-              <Button
-                size="small"
-                icon={<FolderOpenOutlined />}
-                onClick={() => void handleSelectCsvDir()}
-              />
-            </Space.Compact>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-              <Text style={{ fontSize: 12 }}>{t('capture.idleClose')}</Text>
-              {selectWithCustom(
-                cfg.idleCloseSecs,
-                GH3220_SELECT_OPTIONS.idleCloseSecs(lang),
-                (next) => patchConfig({ idleCloseSecs: next }),
-                true,
-                0,
-                3600,
-                130
-              )}
-            </div>
+          {/* 计划 G1-S5：CSV 目录/空闲时长两芯片共用一份配置（决策 D6）。
+              GH3220 只管本芯片的写入开关，通道覆盖与 autoStop 仍是本芯片专属。 */}
+          <CsvSettingsCard chipId="gh3220" />
+          <Space direction="vertical" style={{ width: '100%', marginTop: 8 }} size={8}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
               <Text style={{ fontSize: 12 }}>{t('capture.channels')}</Text>
               {selectWithCustom(
@@ -607,10 +565,9 @@ const Gh3220ChannelConfig: React.FC = () => {
             </div>
             <Button
               size="small"
-              type="primary"
               block
               disabled={!preferences}
-              onClick={() => void handleSaveCsv()}
+              onClick={() => void handleSaveCapturePrefs()}
             >
               {t('channel.saveCsvConfig')}
             </Button>

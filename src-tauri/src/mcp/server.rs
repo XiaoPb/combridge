@@ -1256,10 +1256,47 @@ pub struct Gh3220Response {
     pub message: Option<String>,
 }
 
+/// `combridge_gh3220_factory_test` 入参（计划 G6-S1）。
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Gh3220FactoryRequest {
+    /// validate | start | continue | status | result | stop
+    pub action: String,
+    /// 卡控配置 YAML 路径（validate / start 必填）
+    #[serde(default)]
+    pub config_path: Option<String>,
+    /// 测试配置目录，存放各测项的 ini（validate / start 必填）
+    #[serde(default)]
+    pub config_dir: Option<String>,
+    /// start 最长等待秒数（默认 180，范围 5..600；超时返回 running 可续等）
+    #[serde(default)]
+    pub max_wait_s: Option<u64>,
+    /// 确认归属（同一 owner 的确认可在会话内复用）
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+/// `combridge_gh3220_factory_test` 返回体。
+#[derive(Debug, Default, Serialize, schemars::JsonSchema)]
+pub struct Gh3220FactoryResponse {
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validation: Option<crate::gh3220::factory::Gh3220ValidateReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<crate::gh3220::Gh3220FactoryStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<crate::gh3220::Gh3220FactoryProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<crate::gh3220::Gh3220FactoryResult>,
+    /// 超时降级时的续等标识
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+}
+
 // 路由函数对外可见：设置页要报工具数量，不必凭空造一个 McpContext 只为了数一遍
 #[tool_router(vis = "pub(crate)")]
-impl ComBridgeMcp {
-    #[tool(
+impl ComBridgeMcp {    #[tool(
         name = "combridge_about",
         description = "获取 ComBridge 服务概况：应用版本、安全档位、已连接设备快照与可用工具域。\
 首次连接时调用一次即可；设备状态变化后可重新调用获取最新快照。\
@@ -3088,6 +3125,153 @@ GH3220 是单会话：GUI 已连接时 connect 会失败，先让 GUI 断开。�
                 return Err(tool_err(
                     "INVALID_ARGUMENT",
                     format!("未知 action: {other}"),
+                ))
+            }
+        }
+
+        Ok(Json(resp))
+    }
+
+    // -----------------------------------------------------------------------
+    // GH3220 产测（计划 G6-S1 / 决策 D7：同 GH3036）
+    // -----------------------------------------------------------------------
+
+    #[tool(
+        name = "combridge_gh3220_factory_test",
+        description = "GH3220 产测（内容与格式对齐 GH3036）。步骤固定为 \
+Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→EnvironmentSwitch→Lplctr→Cleanup。\
+action=validate 校验卡控 YAML + 各测项 ini 是否齐备（只读）；\
+action=result/status 取结果与进度（只读）；\
+action=start 执行一轮（内部完成 逐测项下发 ini→WORK_MODE→START→采集→STOP，最后写结果 CSV），\
+需要 config_path（卡控 YAML）与 config_dir（存放 4 份测项 ini 的目录）；\
+max_wait_s 内未结束返回 status=running 与 job_id，用 action=status 续等；\
+流程停在环境切换（PPG Noise → LPCTR 之间）时返回 status=waiting_for_environment_switch，\
+人工换测试环境后调 action=continue；action=stop 中止。start/continue/stop 需要用户确认。\
+注意：测试模式命令与 mcu 计算模式尚未实现（以重下发 ini / app 计算替代），CHIP UID 预留为空。",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false
+        )
+    )]
+    async fn gh3220_factory_test(
+        &self,
+        Parameters(req): Parameters<Gh3220FactoryRequest>,
+        peer: Peer<RoleServer>,
+    ) -> ToolR<Gh3220FactoryResponse> {
+        let action = req.action.to_lowercase();
+        let owner = req
+            .owner
+            .clone()
+            .unwrap_or_else(|| "mcp-client".to_string());
+
+        if matches!(action.as_str(), "start" | "continue" | "stop") {
+            self.confirm_if_needed(
+                &peer,
+                "combridge_gh3220_factory_test",
+                "GH3220 产测",
+                &owner,
+                format!(
+                    "即将执行产测 action={action}（最长等待 {}s）",
+                    req.max_wait_s.unwrap_or(180)
+                ),
+            )
+            .await?;
+        }
+
+        let mut resp = Gh3220FactoryResponse {
+            action: action.clone(),
+            ..Default::default()
+        };
+
+        match action.as_str() {
+            "validate" => {
+                let config_path = req
+                    .config_path
+                    .clone()
+                    .ok_or_else(|| tool_err("INVALID_ARGUMENT", "validate 需要 config_path"))?;
+                let report = crate::gh3220::Gh3220FactoryDriver::validate(
+                    std::path::Path::new(&config_path),
+                    req.config_dir.as_deref().map(std::path::Path::new),
+                );
+                resp.valid = Some(report.errors.is_empty());
+                resp.validation = Some(report);
+            }
+            "status" => {
+                let progress = self.ctx.gh3220_factory.status();
+                resp.status = Some(progress.status);
+                resp.progress = Some(progress);
+            }
+            "result" => {
+                resp.result = self.ctx.gh3220_factory.result();
+            }
+            "continue" => {
+                self.ctx.gh3220_factory.confirm_environment_switch();
+                resp.status = Some(self.ctx.gh3220_factory.status().status);
+            }
+            "start" => {
+                let config_path = req
+                    .config_path
+                    .clone()
+                    .ok_or_else(|| tool_err("INVALID_ARGUMENT", "start 需要 config_path"))?;
+                let config_dir = req.config_dir.clone().ok_or_else(|| {
+                    tool_err(
+                        "INVALID_ARGUMENT",
+                        "start 需要 config_dir（存放各测项 ini 的目录）",
+                    )
+                })?;
+
+                let text = std::fs::read_to_string(&config_path)
+                    .map_err(|e| tool_err("CONFIG_INVALID", format!("读取配置失败: {e}")))?;
+                let config =
+                    crate::gh3036::threshold_config::FactoryThresholdConfig::from_yaml(&text)
+                        .map_err(|e| tool_err("CONFIG_INVALID", e))?;
+
+                let report = crate::gh3220::Gh3220FactoryDriver::validate(
+                    std::path::Path::new(&config_path),
+                    Some(std::path::Path::new(&config_dir)),
+                );
+                if !report.errors.is_empty() {
+                    return Err(tool_err_full(
+                        "CONFIG_INVALID",
+                        format!("产测配置校验失败: {}", report.errors.join("；")),
+                        Some("用 action=validate 查看缺口"),
+                        false,
+                    ));
+                }
+
+                let max_wait_s = req.max_wait_s.unwrap_or(180).clamp(5, 600);
+                let driver = self.ctx.gh3220_factory.clone();
+                let waiter = tokio::time::timeout(
+                    std::time::Duration::from_secs(max_wait_s),
+                    driver.run(config, std::path::PathBuf::from(config_dir)),
+                )
+                .await;
+
+                match waiter {
+                    Ok(result) => {
+                        resp.status = Some(self.ctx.gh3220_factory.status().status);
+                        resp.result = Some(result);
+                    }
+                    Err(_) => {
+                        // 超时不中止：返回 running，让调用方用 action=status 续等
+                        let progress = self.ctx.gh3220_factory.status();
+                        resp.job_id = Some(format!("gh3220-factory-{}", progress.current_step));
+                        resp.status = Some(progress.status);
+                        resp.progress = Some(progress);
+                    }
+                }
+            }
+            "stop" => {
+                self.ctx.gh3220_factory.request_stop();
+                resp.status = Some(self.ctx.gh3220_factory.status().status);
+            }
+            other => {
+                return Err(tool_err(
+                    "INVALID_ARGUMENT",
+                    format!(
+                        "未知 action: {other}（支持 validate|start|continue|status|result|stop）"
+                    ),
                 ))
             }
         }

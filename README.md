@@ -109,7 +109,7 @@ ComBridge 是一款基于 Tauri 2.0 构建的跨平台串口与 BLE 蓝牙通信
 
 ### 开发环境
 - **Node.js**: >= 18.0.0
-- **Rust**: >= 1.85.0（OTA 依赖 `mcumgr-toolkit 0.20` 要求；其余功能最低 1.70.0）
+- **Rust**: >= 1.88.0（GH3220 原生 BLE 依赖 bluest 0.7；OTA 的 `mcumgr-toolkit 0.20` 要求 1.85.0）
 - **pnpm/npm/yarn**: 任意包管理器
 
 #### 平台特定依赖

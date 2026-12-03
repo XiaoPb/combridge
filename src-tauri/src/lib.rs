@@ -3,6 +3,8 @@ pub mod compat;
 pub mod dashboard;
 pub mod device;
 pub mod error;
+/// 芯片无关的产测通用层（阈值/配置/结果/编排/ini 解析）
+pub mod factory;
 pub mod gh3036;
 pub mod gh3220;
 pub mod mcp;
@@ -123,6 +125,8 @@ pub fn run() {
     ));
     gh3220_manager.start_event_bridge();
     let gh3220_for_bootstrap = gh3220_manager.clone();
+    // GH3220 产测驱动（计划 G4-S4）：持有 manager，命令层通过它驱动一轮产测
+    let gh3220_factory = Arc::new(gh3220::Gh3220FactoryDriver::new(gh3220_manager.clone()));
 
     let app_state = create_app_state_with_event_bus(event_bus.clone());
     let app_data_dir = get_app_data_dir();
@@ -157,6 +161,7 @@ pub fn run() {
         .manage(action_dispatcher)
         .manage(gh3036_manager.clone())
         .manage(gh3220_manager)
+        .manage(gh3220_factory.clone())
         .manage(waveform_manager)
         .manage(parser_script_manager)
         .manage(json_config_manager)
@@ -256,11 +261,8 @@ pub fn run() {
                     let csv_config = {
                         let persistence = persistence_for_bootstrap.read().await;
                         match persistence.load_preferences().await {
-                            Ok(prefs) => gh3036::CsvConfig {
-                                enabled: prefs.gh3036_csv.enabled,
-                                output_dir: prefs.gh3036_csv.output_dir,
-                                idle_close_secs: prefs.gh3036_csv.idle_close_secs,
-                            },
+                            // 计划 G1-S5：两芯片共用一份 CSV 目录配置
+                            Ok(prefs) => prefs.csv.to_gh3036_config(),
                             Err(e) => {
                                 warn!("[GH3036] 读取偏好失败，CSV 退回默认配置: {}", e);
                                 gh3036::CsvConfig::default()
@@ -288,11 +290,15 @@ pub fn run() {
                     };
                     match prefs {
                         Ok(prefs) => {
-                            mgr.set_csv_config(prefs.gh3220.to_csv_config());
+                            // 计划 G1-S5：两芯片共用一份 CSV 目录配置
+                            // 计划 G1-S3：目录非法只记日志并保留默认配置，不阻塞启动
+                            if let Err(e) = mgr.set_csv_config(prefs.csv.to_gh3220_config()) {
+                                warn!("[GH3220] CSV 配置无效，沿用默认值: {}", e);
+                            }
                             mgr.set_debug_tcp_enabled(prefs.gh3220.debug_tcp.enabled);
                             info!(
                                 "[GH3220] 偏好已加载: csv={}, debug_tcp={}",
-                                prefs.gh3220.csv.enabled, prefs.gh3220.debug_tcp.enabled
+                                prefs.csv.enabled_gh3220, prefs.gh3220.debug_tcp.enabled
                             );
                         }
                         Err(e) => warn!("[GH3220] 读取偏好失败，使用默认配置: {}", e),
@@ -426,7 +432,9 @@ pub fn run() {
             commands::preferences::update_ble_preferences,
             commands::preferences::update_waveform_preferences,
             commands::preferences::update_gh3036_channel_preferences,
+            commands::preferences::update_csv_preferences,
             commands::preferences::update_gh3036_csv_preferences,
+            commands::preferences::update_gh3220_csv_preferences,
             commands::preferences::update_menu_visibility_preferences,
             commands::gh3036::gh3036_init,
             commands::gh3036::gh3036_is_initialized,
@@ -516,6 +524,14 @@ pub fn run() {
             commands::gh3220::gh3220_get_preferences,
             commands::gh3220::gh3220_update_preferences,
             commands::gh3220::gh3220_get_version_types,
+            commands::gh3220::gh3220_read_version,
+            commands::gh3220::gh3220_factory_test_validate_config,
+            commands::gh3220::gh3220_factory_test_start,
+            commands::gh3220::gh3220_factory_test_stop,
+            commands::gh3220::gh3220_factory_test_continue,
+            commands::gh3220::gh3220_factory_test_status,
+            commands::gh3220::gh3220_factory_test_get_result,
+            commands::gh3220::gh3220_parse_ini,
             commands::gh3220::gh3220_get_command_codes,
             commands::ota::ota_list_protocols,
             commands::ota::ota_validate_package,

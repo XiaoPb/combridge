@@ -5,7 +5,8 @@
     "monitor": "Data Monitor",
     "version": "Version Info",
     "factory": "Factory Test",
-    "threshold": "Factory Config Generator"
+    "threshold": "Factory Config Generator",
+    "debug": "Debug"
   },
   "errors": {
     "initialize": "Failed to initialize GH3036",
@@ -26,12 +27,12 @@
     "quickDisconnect": "Quick disconnect failed"
   },
   "monitor": {
-    "hr": "Heart Rate",
+    "hr": "Heart rate",
     "spo2": "SpO2",
-    "hrv": "HRV",
+    "hrv": "Heart rate variability",
     "hrvRri": "RRI",
-    "hrvRriCount": "RRI Count",
-    "adt": "Wear Status",
+    "hrvRriCount": "RRI count",
+    "adt": "Wear detection",
     "gnadt": "Liveness",
     "ipdPaChart": "IPD/PA Data Trend",
     "rawdataChart": "Rawdata Data Trend",
@@ -90,7 +91,28 @@
     "hrRefCollecting": "Collecting",
     "hrRefCurrentHr": "Current HR",
     "hrRefCollected": "Collected",
-    "hrRefRefresh": "Refresh List"
+    "hrRefRefresh": "Refresh List",
+    "notConnected": "Device not connected; connect it on the Config tab first",
+    "functionOff": "Not enabled",
+    "hrSnr": "SNR",
+    "spo2RValue": "R value",
+    "adtDefault": "Default",
+    "adtWorn": "Worn",
+    "adtOff": "Off",
+    "adtNotAlive": "Not alive",
+    "streamStalledTitle": "Device stopped sending data",
+    "streamStalledDesc": "The waveform is frozen but the link is still up. Measurement may have been stopped on the device or the sampling pipeline stalled; check the device and start again.",
+    "hrvConfidence0": "Unreliable",
+    "hrvConfidence25": "Low",
+    "hrvConfidence75": "High",
+    "hrvConfidence100": "Reliable",
+    "selectFunctionEmpty": "No functions yet: they appear once data arrives",
+    "startCapture": "Start sampling",
+    "stopCapture": "Stop sampling",
+    "selectFunctionsFirst": "Select the functions to sample on the config page first",
+    "samplingStarted": "Sampling started",
+    "samplingStopped": "Sampling stopped",
+    "samplingFailed": "Sampling command failed; see the error message"
   },
   "version": {
     "title": "Device Version Info",
@@ -200,7 +222,13 @@
     "quickConnectNotFound": "No matching device found",
     "quickConnectTargetRequired": "Enter a BLE name or MAC",
     "quickConnectUuidMissing": "Configured TX/RX UUID was not found on the device",
-    "quickConnectUnnamed": "Unnamed device"
+    "quickConnectUnnamed": "Unnamed device",
+    "placeholderTitle": "Factory test is not wired up for {{chip}} yet",
+    "placeholderHint": "The tab is reserved; connecting it needs no structural change.",
+    "prerequisites": "Prerequisites",
+    "prereqThreshold": "Limit config",
+    "prereqRegisters": "Register config files",
+    "prereqDir": "Factory working directory"
   },
   "threshold": {
     "title": "Factory Config Generator",
@@ -246,5 +274,24 @@
       "present": "Any reading"
     },
     "presentHint": "This test only checks that a reading exists, with no numeric limits. Switch back to “Within range” once the unit is calibrated."
+  },
+  "channel": {
+    "serial": "Serial",
+    "ble": "BLE",
+    "tcp": "TCP debug"
+  },
+  "debug": {
+    "sections": {
+      "raw": "Debug info"
+    },
+    "initialized": "Initialized",
+    "running": "Capturing",
+    "yes": "Yes",
+    "no": "No",
+    "txChannel": "TX channel",
+    "rxChannel": "RX channel",
+    "rpcKeys": "RPC keys",
+    "workMode": "Work mode",
+    "selectedFunctions": "Selected functions"
   }
 }

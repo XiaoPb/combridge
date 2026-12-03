@@ -411,7 +411,7 @@ const FactoryTestTab: React.FC = () => {
         onOk={handleContinue}
         onCancel={() => setShowEnvSwitchModal(false)}
         okText={t('factory.confirmSwitch')}
-        cancelText={t('common:cancel')}
+        cancelText={t('common:common.cancel')}
         mask={{ closable: false }}
       >
         <Text>{t('factory.environmentSwitchMessage')}</Text>

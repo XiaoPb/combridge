@@ -53,7 +53,9 @@
     "date": "Date",
     "size": "Size",
     "version": "Version",
-    "author": "Author"
+    "author": "Author",
+    "notConnected": "Device not connected",
+    "configure": "Configure"
   },
   "message": {
     "saveSuccess": "Saved successfully",
@@ -101,5 +103,14 @@
     "loadingTimeoutDesc": "The page is taking too long to load. Please check your network connection and try again",
     "loadFailed": "Load Failed",
     "loadFailedDesc": "Failed to load the page. Please refresh and try again"
-  }
+  },
+  "window": {
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "close": "Close",
+    "switchLanguage": "Switch language"
+  },
+  "data": "Data",
+  "direction": "Direction"
 }

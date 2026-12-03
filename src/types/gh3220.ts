@@ -154,6 +154,74 @@ export interface Gh3220NamedValueDto {
   nameEn: string;
 }
 
+/* -------------------------------------------------------------------------- */
+/* 产测（S7：结构与 GH3036 一致）                                               */
+/* -------------------------------------------------------------------------- */
+
+/** 计算模式：mcu = 芯片侧算，app = 宿主侧算 */
+export type FactoryComputeMode = 'mcu' | 'app';
+
+/** 单通道测量（与 GH3036 的 ChannelMeasurement 同构） */
+export interface FactoryChannelMeasurement {
+  computedValue: number | null;
+  deviceValue: number | null;
+}
+
+/** 单步执行结果 */
+export interface Gh3220StepResult {
+  step: string;
+  success: boolean;
+  message: string;
+  data: (number | null)[];
+  timestamp: number;
+}
+
+export type Gh3220FactoryStatus =
+  | 'idle'
+  | 'running'
+  | 'waiting_for_environment_switch'
+  | 'completed'
+  | 'failed'
+  | 'stopped';
+
+/** 一轮产测结果（字段与 GH3036 的 FactoryTestResult 一一对应） */
+export interface Gh3220FactoryResult {
+  chipInitStatus: number;
+  /** GH3220 暂无 UID 读取手段（E4）：恒为空，不参与 PASS/FAIL */
+  uuid: number[];
+  computeMode: FactoryComputeMode;
+  baseNoise: FactoryChannelMeasurement[];
+  ppgNoise: FactoryChannelMeasurement[];
+  lpctr: FactoryChannelMeasurement[];
+  lplctr: FactoryChannelMeasurement[];
+  overallResult: string;
+  timestamp: number;
+  deviceInfo: string;
+  errorCode: string;
+  projectName: string;
+  csvPath: string | null;
+  steps: Gh3220StepResult[];
+  /** 占位/跳过的项说明 */
+  notes: string[];
+}
+
+export interface Gh3220FactoryProgress {
+  status: Gh3220FactoryStatus;
+  currentStep: string;
+  progress: number;
+  message: string;
+}
+
+export interface Gh3220ValidateReport {
+  project: string | null;
+  totalTests: number;
+  enabledTests: number;
+  /** 每个测项匹配到的配置文件 */
+  resolvedFiles: string[];
+  errors: string[];
+  /** 配置里的计算模式；`mcu` 时不需要「测试配置目录」 */
+  computeMode?: FactoryComputeMode;
+}
 export interface Gh3220CommandCodeDto {
   key: string;
   cmd: number;

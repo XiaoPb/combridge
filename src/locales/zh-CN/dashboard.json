@@ -39,14 +39,12 @@
   "selectFile": "选择文件",
   "selectTabHint": "请选择要显示的标签页",
   "jsonEditMode": "JSON编辑模式",
-
   "tabs": {
     "dashboard": "仪表盘",
     "console": "控制台",
     "settings": "设置",
     "jsonEditor": "JSON编辑器"
   },
-
   "console": {
     "title": "控制台",
     "timestamp": "时间戳",
@@ -58,7 +56,6 @@
     "clear": "清空",
     "noData": "暂无数据"
   },
-
   "settings": {
     "title": "设置",
     "dataSource": "数据源",
@@ -91,9 +88,9 @@
     "notSelected": "未选择",
     "baudRate": "波特率",
     "device": "设备",
-    "notConnected": "未连接"
+    "notConnected": "未连接",
+    "selectDevice": "选择设备"
   },
-
   "jsonEditor": {
     "title": "JSON编辑器",
     "newFile": "新建",
@@ -151,9 +148,9 @@
     "copy": "复制",
     "copySuccess": "已复制到剪贴板",
     "copyError": "复制失败",
-    "download": "下载"
+    "download": "下载",
+    "preview": "预览"
   },
-
   "widgetTypes": {
     "lineChart": "折线图",
     "lineChartDesc": "显示数据随时间变化的趋势",
@@ -174,14 +171,12 @@
     "bar": "柱状图",
     "custom": "自定义"
   },
-
   "dataSource": {
     "serial": "串口",
     "ble": "蓝牙",
     "file": "文件",
     "manual": "手动输入"
   },
-
   "parser": {
     "title": "解析器配置",
     "selectParser": "选择解析器",
@@ -216,9 +211,9 @@
     "importSuccess": "脚本已导入",
     "importError": "导入脚本失败",
     "mergeSuccess": "字段已合并",
-    "mergeError": "合并字段失败"
+    "mergeError": "合并字段失败",
+    "mergeJson": "合并 JSON"
   },
-
   "widget": {
     "title": "组件配置",
     "add": "添加组件",
@@ -240,7 +235,6 @@
     "noDataKey": "请输入数据键",
     "properties": "组件属性"
   },
-
   "jsonImport": {
     "title": "从 JSON 生成解析脚本",
     "selectFile": "选择文件",
@@ -261,7 +255,6 @@
     "generateError": "生成脚本失败",
     "sample": "示例"
   },
-
   "jsonMerge": {
     "title": "合并字段到脚本",
     "selectScript": "选择目标脚本",
@@ -282,7 +275,6 @@
     "new": "新增",
     "sample": "示例"
   },
-
   "running": {
     "noDataSource": "请选择数据源",
     "noDevice": "请选择设备",
@@ -291,5 +283,6 @@
     "startSuccess": "数据接收已启动",
     "stopSuccess": "数据接收已停止",
     "parseError": "数据解析失败"
-  }
+  },
+  "send": "发送"
 }

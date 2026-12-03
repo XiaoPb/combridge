@@ -169,8 +169,8 @@ const ProtocolPage: React.FC = () => {
         open={loadModalVisible}
         onOk={handleLoadProtocol}
         onCancel={() => setLoadModalVisible(false)}
-        okText={t('common:confirm')}
-        cancelText={t('common:cancel')}
+        okText={t('common:common.confirm')}
+        cancelText={t('common:common.cancel')}
         confirmLoading={isLoading}
       >
         <Space orientation="vertical" style={{ width: '100%' }} size="middle">

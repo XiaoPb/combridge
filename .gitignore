@@ -29,3 +29,4 @@ memory/
 AGENTS.md
 .codegraph/
 .superpowers/
+scripts/__pycache__/

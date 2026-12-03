@@ -17,8 +17,7 @@ import BleTitleTabs from './BleTitleTabs';
 import ProtocolTitleTabs from './ProtocolTitleTabs';
 import SystemTitleTabs from './SystemTitleTabs';
 import WaveformTitleTabs from './WaveformTitleTabs';
-import Gh3036TitleTabs from './Gh3036TitleTabs';
-import Gh3220TitleTabs from './Gh3220TitleTabs';
+import DeviceTitleTabs from './DeviceTitleTabs';
 import DashboardTitleTabs from './DashboardTitleTabs';
 import OtaTitleTabs from './OtaTitleTabs';
 import { useTranslation } from 'react-i18next';
@@ -72,7 +71,7 @@ const TitleBar: React.FC = () => {
   const { isDark, toggleTheme } = useTheme();
   const [language, setLanguage] = useState<'zh-CN' | 'en-US'>('zh-CN');
   const [isMaximized, setIsMaximized] = useState(false);
-  useTranslation();
+  const { t } = useTranslation('common');
 
   useEffect(() => {
     const config = useConfigStore.getState().getConfig();
@@ -110,10 +109,8 @@ const TitleBar: React.FC = () => {
         return <SerialTitleTabs />;
       case '/ble':
         return <BleTitleTabs />;
-      case '/gh3036':
-        return <Gh3036TitleTabs />;
-      case '/gh3220':
-        return <Gh3220TitleTabs />;
+      case '/device':
+        return <DeviceTitleTabs />;
       case '/dashboard':
         return <DashboardTitleTabs />;
       case '/protocol':
@@ -144,15 +141,49 @@ const TitleBar: React.FC = () => {
 
       <div className="title-bar-right">
         <ThemeSwitch checked={isDark} onChange={handleToggleTheme} />
-        <div className="lang-btn" onClick={toggleLanguage}>
-          <img src="/languages.svg" alt="Language" />
-        </div>
+        <button
+          type="button"
+          className="lang-btn"
+          onClick={toggleLanguage}
+          aria-label={t('window.switchLanguage', { defaultValue: '切换语言' })}
+          title={t('window.switchLanguage', { defaultValue: '切换语言' })}
+        >
+          <img src="/languages.svg" alt="" aria-hidden="true" />
+        </button>
         <div className="window-controls">
-          <button onClick={handleMinimize}><MinusOutlined /></button>
-          <button onClick={handleMaximize}>
-            {isMaximized ? <BlockOutlined /> : <BorderOutlined />}
+          <button
+            type="button"
+            onClick={handleMinimize}
+            aria-label={t('window.minimize', { defaultValue: '最小化' })}
+            title={t('window.minimize', { defaultValue: '最小化' })}
+          >
+            <MinusOutlined aria-hidden="true" />
           </button>
-          <button className="close-btn" onClick={handleClose}><CloseOutlined /></button>
+          <button
+            type="button"
+            onClick={handleMaximize}
+            aria-label={
+              isMaximized
+                ? t('window.restore', { defaultValue: '还原' })
+                : t('window.maximize', { defaultValue: '最大化' })
+            }
+            title={
+              isMaximized
+                ? t('window.restore', { defaultValue: '还原' })
+                : t('window.maximize', { defaultValue: '最大化' })
+            }
+          >
+            {isMaximized ? <BlockOutlined aria-hidden="true" /> : <BorderOutlined aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="close-btn"
+            onClick={handleClose}
+            aria-label={t('window.close', { defaultValue: '关闭' })}
+            title={t('window.close', { defaultValue: '关闭' })}
+          >
+            <CloseOutlined aria-hidden="true" />
+          </button>
         </div>
       </div>
     </div>

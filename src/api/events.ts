@@ -156,6 +156,8 @@ export const EventBusTopics = {
   GH3220_DATA: 'gh3220:data',
   GH3220_EVENT: 'gh3220:event',
   GH3220_STATS: 'gh3220:stats',
+  GH3220_ERROR: 'gh3220:error',
+  GH3220_STREAM_STALLED: 'gh3220:stream:stalled',
   PROTOCOL_PARSED: 'protocol:parsed',
 } as const;
 
@@ -320,6 +322,38 @@ export function onGh3220Stats(callback: (event: Gh3220Stats) => void): Promise<U
   return onTopic<Gh3220Stats>(EventBusTopics.GH3220_STATS, (payload) =>
     callback(normalizeGh3220Stats(payload))
   );
+}
+
+export interface Gh3220ErrorPayload {
+  code: string;
+  message: string;
+  tsMs: number;
+}
+
+/** CSV 写入失败等需要让用户看见的错误（计划 W4） */
+export function onGh3220Error(
+  callback: (event: Gh3220ErrorPayload) => void
+): Promise<UnlistenFn> {
+  return onTopic<Gh3220ErrorPayload>(EventBusTopics.GH3220_ERROR, (payload) => {
+    const base = Array.isArray(payload)
+      ? { code: payload[0], message: payload[1], tsMs: payload[2] }
+      : payload;
+    callback({
+      code: base?.code ?? 'GH3220_ERROR',
+      message: base?.message ?? '',
+      tsMs: base?.tsMs ?? Date.now(),
+    });
+  });
+}
+
+/** 流停滞告警（计划 W3：复用 GH3036 的 5s watchdog 模式） */
+export function onGh3220StreamStalled(
+  callback: (event: { stalled: boolean }) => void
+): Promise<UnlistenFn> {
+  return onTopic<{ stalled: boolean }>(EventBusTopics.GH3220_STREAM_STALLED, (payload) => {
+    const base = Array.isArray(payload) ? { stalled: payload[0] } : payload;
+    callback({ stalled: Boolean(base?.stalled) });
+  });
 }
 
 export const eventBus = {

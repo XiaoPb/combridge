@@ -2168,6 +2168,138 @@ await invoke('update_ble_preferences', {
 
 ***
 
+### update\_csv\_preferences
+
+更新**两芯片共用**的 CSV 输出配置（计划 G1-S5 / 决策 D6）。保存后立即同步到 GH3036 与 GH3220 两个 manager，目录变更会关闭旧 writer。
+
+**后端命令**: `update_csv_preferences`
+
+**参数**:
+
+| 参数名            | 类型     | 必填 | 描述                                    |
+| -------------- | ------ | -- | ------------------------------------- |
+| output\_dir    | string | 是  | 两芯片共用的输出根目录（空白串会被拒绝）                  |
+| idle\_close\_secs | number | 否  | 空闲关闭秒数（0 = 不自动关闭）                    |
+| enabled\_gh3036 | boolean | 否  | GH3036 是否写 CSV（缺省保留原值）                |
+| enabled\_gh3220 | boolean | 否  | GH3220 是否写 CSV（缺省保留原值）                |
+
+**返回**: `void`
+
+```typescript
+await invoke('update_csv_preferences', {
+  outputDir: 'D:/ComBridge/data',
+  idleCloseSecs: 10,
+  enabledGh3036: true,
+  enabledGh3220: true,
+});
+```
+
+> 旧命令 `update_gh3036_csv_preferences` / `update_gh3220_csv_preferences` 保留一版，
+> 内部转发到本命令，且只改对应芯片的写入开关。
+
+***
+
+## GH3220 模块 (GH3220)
+
+GH3220 为 UProtocol over BLE 设备。模块结构、设备约束、CSV 路径与产测流程见
+[GH3220 协议模块](architecture/backend/gh3220-module.md)。
+
+### gh3220\_get\_version\_types
+
+返回版本类型目录（9 项），**数值与 `gh_uprotocol::ver_type` 逐项一致**，有跨语言单测锁定。
+
+**参数**: 无
+
+**返回**: `Gh3220NamedValueDto[]`（`{ key, value, nameZh, nameEn }`）
+
+### gh3220\_read\_version
+
+单读某一类版本（版本页的「单项刷新」），不触发 `device_info()` 的 7 条命令。
+
+**参数**:
+
+| 参数名       | 类型     | 必填 | 描述                    |
+| --------- | ------ | -- | --------------------- |
+| ver\_type | number | 是  | 版本类型（见上表，如 0x01 固件） |
+
+**返回**: `string`（版本字符串）
+
+***
+
+### gh3220\_factory\_test\_validate\_config
+
+校验产测配置（卡控 YAML + 每个启用测项能否在配置目录里找到 ini），不触达设备。
+
+**参数**:
+
+| 参数名          | 类型     | 必填 | 描述                                  |
+| ------------ | ------ | -- | ----------------------------------- |
+| config\_path | string | 是  | 卡控配置 YAML 路径（与 GH3036 同结构）          |
+| config\_dir  | string | 否  | 测试配置目录（内含各测项 ini）                  |
+
+**返回**: `Gh3220ValidateReport`
+
+```typescript
+{ project, totalTests, enabledTests, resolvedFiles[], errors[] }
+```
+
+### gh3220\_parse\_ini
+
+解析单个厂商 ini，返回产品信息摘要与寄存器表条数（只读）。
+
+**参数**: `path: string`
+
+**返回**: `Gh3220ValidateReport`
+
+### gh3220\_factory\_test\_start
+
+执行一轮产测，步骤与 GH3036 一致：
+`Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→EnvironmentSwitch→Lplctr→Cleanup`。
+
+**参数**:
+
+| 参数名          | 类型     | 必填 | 描述                       |
+| ------------ | ------ | -- | ------------------------ |
+| config\_path | string | 是  | 卡控配置 YAML 路径             |
+| config\_dir  | string | 是  | 测试配置目录（Base_Noise 等 ini 所在目录） |
+
+**返回**: `Gh3220FactoryResult`（字段与 GH3036 的 `FactoryTestResult` 一一对应）
+
+```typescript
+{
+  chipInitStatus, uuid,            // uuid 恒为空（GH3220 不支持，不参与判定）
+  computeMode,                     // 'mcu' | 'app'（mcu 目前占位）
+  baseNoise, ppgNoise, lpctr, lplctr,  // ChannelMeasurement[]
+  overallResult, timestamp, deviceInfo, errorCode, projectName,
+  csvPath,                         // <output_dir>/factory/factory_gh3220_<project>_<date>.csv
+  steps[], notes[]                 // 逐步结果 + 占位项说明
+}
+```
+
+### gh3220\_factory\_test\_stop
+
+请求中止当前产测。
+
+**返回**: `void`
+
+### gh3220\_factory\_test\_continue
+
+确认已切换测试环境后继续执行（对应 `environment_switch` 等待点）。
+
+**返回**: `void`
+
+### gh3220\_factory\_test\_status
+
+**返回**: `Gh3220FactoryProgress`（`{ status, currentStep, progress, message }`）
+
+`status` ∈ `idle | running | waiting_for_environment_switch | completed | failed | stopped`
+
+### gh3220\_factory\_test\_get\_result
+
+**返回**: `Gh3220FactoryResult | null`（最近一次结果）
+
+***
+
 ## OTA 模块 (OTA)
 
 OTA 命令与具体升级协议解耦：`protocol` 为可选参数，缺省使用注册表中的默认协议 `smp`。当前注册了 `smp`（MCUboot / mcumgr）与 `goodix`（Goodix GR5xx DFU）两个协议。协议通过后端 `ProtocolRegistry` 注册，新增协议只需实现 `OtaProtocol` trait 并注册，命令层与前端无需改动。

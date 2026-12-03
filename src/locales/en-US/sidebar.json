@@ -9,7 +9,8 @@
     "ota": "OTA Upgrade",
     "protocol": "Protocol",
     "waveform": "Waveform",
-    "system": "System"
+    "system": "System",
+    "device": "Device"
   },
   "collapse": "Collapse sidebar"
 }

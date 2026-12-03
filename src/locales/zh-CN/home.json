@@ -28,7 +28,8 @@
         "monitor": "数据监控",
         "version": "版本信息",
         "factory": "产测",
-        "threshold": "产测配置生成"
+        "threshold": "产测配置生成",
+        "debug": "调试"
       }
     },
     "gh3220": {
@@ -38,7 +39,9 @@
         "config": "配置",
         "monitor": "监控",
         "version": "版本",
-        "debug": "调试"
+        "debug": "调试",
+        "factory": "产测",
+        "threshold": "产测配置生成"
       }
     },
     "ota": {
@@ -73,6 +76,18 @@
         "logs": "系统日志",
         "settings": "偏好设置",
         "integration": "集成"
+      }
+    },
+    "device": {
+      "name": "设备",
+      "description": "GH3036 / GH3220 芯片调试与产测",
+      "tabs": {
+        "config": "配置",
+        "monitor": "监控",
+        "version": "版本",
+        "factory": "产测",
+        "threshold": "产测配置",
+        "debug": "调试"
       }
     }
   }

@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, theme, Spin, Result, Button, message } from 'antd';
+import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { ConfigProvider, Spin, Result, Button, message } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
 import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
@@ -15,13 +15,12 @@ import { initAllEventListeners, cleanupAllEventListeners } from './services/even
 import MenuVisibilityConfigModal from './components/MenuVisibilityConfigModal';
 import './styles/global.css';
 
-const { defaultAlgorithm, darkAlgorithm } = theme;
+import { buildThemeConfig } from './theme/tokens';
 
 const HomePage = lazy(() => import('./pages/Home'));
 const SerialPage = lazy(() => import('./pages/Serial'));
 const BlePage = lazy(() => import('./pages/Ble'));
-const Gh3036Page = lazy(() => import('./pages/Gh3036'));
-const Gh3220Page = lazy(() => import('./pages/Gh3220'));
+const DevicePage = lazy(() => import('./components/device/DevicePage'));
 const ProtocolPage = lazy(() => import('./pages/Protocol'));
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
 const SystemPage = lazy(() => import('./pages/System'));
@@ -30,6 +29,24 @@ const Spo2RefPage = lazy(() => import('./pages/Spo2Ref'));
 const OtaPage = lazy(() => import('./pages/Ota'));
 
 const LOADING_TIMEOUT_MS = 30000;
+
+/** 旧路由（/gh3036、/gh3220）重定向到统一设备页（计划 §5.4.2） */
+function LegacyChipRedirect({ chip }: { chip: string }) {
+  const navigate = useNavigate();
+  useEffect(() => {
+    navigate(`/device?chip=${chip}`, { replace: true });
+  }, [chip, navigate]);
+  return <PageLoader />;
+}
+
+/**
+ * 随路由重置的 ErrorBoundary。
+ * 原先 ErrorBoundary 挂在 Routes 外层且无 key，一页抛错后整站都停在错误页。
+ */
+function RouteScopedErrorBoundary({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
+}
 
 interface PageLoaderProps {
   onLoadTimeout?: () => void;
@@ -132,6 +149,8 @@ function AppContent() {
       i18n.changeLanguage(savedLanguage);
     }
     setAntdLocale(savedLanguage === 'zh-CN' ? zhCN : enUS);
+    // 屏幕阅读器按 <html lang> 选择发音；index.html 里是硬编码 "en"（计划 F9）
+    document.documentElement.lang = savedLanguage;
 
     const unsubscribe = useConfigStore.subscribe((state) => {
       const newLang = state.settings.language || 'zh-CN';
@@ -139,6 +158,7 @@ function AppContent() {
         i18n.changeLanguage(newLang);
       }
       setAntdLocale(newLang === 'zh-CN' ? zhCN : enUS);
+      document.documentElement.lang = newLang;
     });
 
     invoke('show_main_window').catch((err) => {
@@ -234,15 +254,7 @@ function AppContent() {
   }, []);
 
   return (
-    <ConfigProvider
-      locale={antdLocale}
-      theme={{
-        algorithm: isDark ? darkAlgorithm : defaultAlgorithm,
-        token: {
-          colorPrimary: '#1890ff',
-        },
-      }}
-    >
+    <ConfigProvider locale={antdLocale} theme={buildThemeConfig(isDark)}>
       <BrowserRouter>
         <MenuVisibilityConfigModal
           open={menuConfigOpen}
@@ -270,14 +282,16 @@ function AppContent() {
             path="*"
             element={
               <MainLayout>
-                <ErrorBoundary>
+                <RouteScopedErrorBoundary>
                   <Suspense fallback={<PageLoader onLoadTimeout={handleLoadTimeout} />}>
                     <Routes>
                       <Route path="/" element={<HomePage />} />
                       <Route path="/serial" element={<SerialPage />} />
                       <Route path="/ble" element={<BlePage />} />
-                      <Route path="/gh3036" element={<Gh3036Page />} />
-                      <Route path="/gh3220" element={<Gh3220Page />} />
+                      <Route path="/device" element={<DevicePage />} />
+                      {/* 旧路径重定向：保证书签/文档链接不失效（计划 W1） */}
+                      <Route path="/gh3036" element={<LegacyChipRedirect chip="gh3036" />} />
+                      <Route path="/gh3220" element={<LegacyChipRedirect chip="gh3220" />} />
                       <Route path="/protocol" element={<ProtocolPage />} />
                       <Route path="/dashboard" element={<DashboardPage />} />
                       <Route path="/waveform" element={<WaveformPage />} />
@@ -285,7 +299,7 @@ function AppContent() {
                       <Route path="/ota" element={<OtaPage />} />
                     </Routes>
                   </Suspense>
-                </ErrorBoundary>
+                </RouteScopedErrorBoundary>
               </MainLayout>
             }
           />

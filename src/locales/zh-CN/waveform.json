@@ -30,7 +30,8 @@
     "capacity": "缓冲区容量",
     "create": "创建",
     "delete": "删除缓冲区",
-    "created": "缓冲区创建成功"
+    "created": "缓冲区创建成功",
+    "selectPlaceholderEmpty": "暂无缓冲区：先在设备页开始采样，或在此新建一个缓冲区"
   },
   "parser": {
     "title": "解析器配置",
@@ -63,7 +64,8 @@
     "max": "最大值",
     "min": "最小值",
     "avg": "平均值",
-    "diff": "差值"
+    "diff": "差值",
+    "time": "时间"
   },
   "sidebar": {
     "xAxisRange": "X轴范围",

@@ -851,31 +851,8 @@ pub enum FactoryTestStatus {
     Stopped,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FactoryComputeMode {
-    Mcu,
-    App,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChannelMeasurement {
-    pub computed_value: Option<f64>,
-    pub device_value: Option<u16>,
-}
-
-impl ChannelMeasurement {
-    pub fn failed() -> Self {
-        Self {
-            computed_value: None,
-            device_value: None,
-        }
-    }
-
-    pub fn evaluation_value(&self) -> Option<f64> {
-        self.computed_value.or(self.device_value.map(f64::from))
-    }
-}
+/// 产测计算模式（S1 上提到 `crate::factory::measurement`）
+pub use crate::factory::measurement::{ChannelMeasurement, FactoryComputeMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FactoryTestStepResult {

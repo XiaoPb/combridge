@@ -1,86 +1,103 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Select, Space, Table, Tag, Typography, message, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import {
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useGh3220Store } from '../../stores/gh3220Store';
+import { useGh3220CommandConfig } from '../../stores/gh3220CommandConfig';
 import { gh3220Api } from '../../api/gh3220';
 import type { Gh3220DeviceInfo } from '../../types/gh3220';
 import { formatErrorMessage } from '../../utils/errorMessage';
-import { GH3220_SELECT_OPTIONS } from '../../constants/gh3220CommandSchema';
-import { resolveGh3220Lang } from '../../constants/gh3220Functions';
+import { resolveGh3220Lang, GH3220_VERSION_TYPES } from '../../constants/gh3220Functions';
+
+/**
+ * GH3220 版本页（计划 G2-S2）。
+ *
+ * 行 = 后端目录 `gh3220_get_version_types`（与 `gh_uprotocol::ver_type` 逐项一致），
+ * 不再前端硬编码 `ROW_TEMPLATE`；那样会与后端目录数值不一致，导致下拉选中的
+ * 类型永远高亮不到任何行（一直显示「类型未找到」）。
+ *
+ * 单项刷新走 `gh3220_read_version(type)`，不再为了读一项去执行 `device_info()`
+ * 的 7 条命令。
+ */
 
 interface VersionRow {
   key: string;
-  typeName: string;
-  typeValue: string;
-  description: string;
-  /** deviceInfo 中的取值字段 */
-  field: keyof Omit<Gh3220DeviceInfo, 'linkOk' | 'maxLen' | 'openedFunc'>;
+  nameZh: string;
+  nameEn: string;
+  typeValue: number;
   version: string;
 }
 
-const ROW_TEMPLATE: Array<Omit<VersionRow, 'version'>> = [
-  {
-    key: 'fw',
-    typeName: 'Firmware',
-    typeValue: '0x01',
-    description: 'version.fwDesc',
-    field: 'fwVersion',
-  },
-  {
-    key: 'protocol',
-    typeName: 'Protocol',
-    typeValue: '0x0E',
-    description: 'version.protocolDesc',
-    field: 'protocolVersion',
-  },
-  {
-    key: 'chip',
-    typeName: 'Chip',
-    typeValue: '0x11',
-    description: 'version.chipDesc',
-    field: 'chipVersion',
-  },
-  {
-    key: 'driver',
-    typeName: 'Driver',
-    typeValue: '0x10',
-    description: 'version.driverDesc',
-    field: 'driverVersion',
-  },
-];
-
-const VersionTab: React.FC = () => {
+const Gh3220VersionTab: React.FC = () => {
   const { t, i18n } = useTranslation('gh3220');
   const lang = resolveGh3220Lang(i18n.language);
   const { token } = theme.useToken();
   const { status, deviceInfo, loadDeviceInfo } = useGh3220Store();
 
-  const [rows, setRows] = useState<VersionRow[]>(
-    ROW_TEMPLATE.map((row) => ({ ...row, version: '--' }))
-  );
+  const [rows, setRows] = useState<VersionRow[]>([]);
   const [refreshingKey, setRefreshingKey] = useState<string | null>(null);
   const [loadingAll, setLoadingAll] = useState(false);
-  // V3：版本类型下拉只做定位/高亮，不改后端读取逻辑（GET_VER 仍是完整读取 4 项）
-  const [selectedType, setSelectedType] = useState('0x01');
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const connected = status.state !== 'disconnected' && status.state !== 'connecting';
-  const matchedRow = rows.find(
-    (row) => row.typeValue.toLowerCase() === selectedType.toLowerCase()
+
+  /** 后端目录拉取失败时回落到常量层（数值与协议库一致） */
+  const loadCatalog = useCallback(async (): Promise<VersionRow[]> => {
+    try {
+      const dto = await gh3220Api.getVersionTypes();
+      setCatalogError(null);
+      return dto.map((item) => ({
+        key: item.key,
+        nameZh: item.nameZh,
+        nameEn: item.nameEn,
+        typeValue: Number(item.value),
+        version: '--',
+      }));
+    } catch (err) {
+      setCatalogError(formatErrorMessage(err, t('version.catalogFallback')));
+      return GH3220_VERSION_TYPES.map((item) => ({
+        key: item.key,
+        nameZh: item.nameZh,
+        nameEn: item.nameEn,
+        typeValue: Number(item.value),
+        version: '--',
+      }));
+    }
+  }, [t]);
+
+  // 目录只加载一次；版本值在连接后按需刷新
+  useEffect(() => {
+    let cancelled = false;
+    void loadCatalog().then((list) => {
+      if (!cancelled) setRows(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadCatalog]);
+
+  /** `device_info()` 只覆盖 FW/PROTOCOL/CHIP/DRV 四项，其余保持 `--` */
+  const mergedFromDeviceInfo = useCallback(
+    (list: VersionRow[], info: Gh3220DeviceInfo | null): VersionRow[] => {
+      if (!info) return list;
+      const byKey: Record<string, string> = {
+        fw: info.fwVersion,
+        protocol: info.protocolVersion,
+        chip: info.chipVersion,
+        drv: info.driverVersion,
+      };
+      return list.map((row) =>
+        byKey[row.key] ? { ...row, version: byKey[row.key] || '--' } : row
+      );
+    },
+    []
   );
 
-  // 设备信息变化时同步版本行（连接后 index 骨架已触发 loadDeviceInfo）
   useEffect(() => {
     if (!deviceInfo) return;
-    setRows((current) =>
-      current.map((row) => ({ ...row, version: (deviceInfo[row.field] as string) || '--' }))
-    );
-  }, [deviceInfo]);
+    setRows((current) => mergedFromDeviceInfo(current, deviceInfo));
+  }, [deviceInfo, mergedFromDeviceInfo]);
 
   const handleRefreshOne = async (row: VersionRow) => {
     if (!connected) {
@@ -89,19 +106,16 @@ const VersionTab: React.FC = () => {
     }
     setRefreshingKey(row.key);
     try {
-      // 单项刷新借用一次完整设备信息读取（UProtocol GET_VER 无独立命令封装）
-      const info = await gh3220Api.getDeviceInfo();
-      useGh3220Store.setState({ deviceInfo: info });
+      const version = await gh3220Api.readVersion(row.typeValue);
       setRows((current) =>
-        current.map((item) =>
-          item.key === row.key ? { ...item, version: (info[row.field] as string) || '--' } : item
-        )
+        current.map((item) => (item.key === row.key ? { ...item, version: version || '--' } : item))
       );
     } catch (err) {
-      const errorMsg = formatErrorMessage(err, t('version.readFailed'));
-      message.error(errorMsg);
+      message.error(formatErrorMessage(err, t('version.readFailed')));
       setRows((current) =>
-        current.map((item) => (item.key === row.key ? { ...item, version: t('version.readFailed') } : item))
+        current.map((item) =>
+          item.key === row.key ? { ...item, version: t('version.readFailed') } : item
+        )
       );
     } finally {
       setRefreshingKey(null);
@@ -115,7 +129,23 @@ const VersionTab: React.FC = () => {
     }
     setLoadingAll(true);
     try {
-      await loadDeviceInfo();
+      const catalog = rows.length > 0 ? rows : await loadCatalog();
+      const results = await Promise.all(
+        catalog.map(async (row) => {
+          try {
+            const version = await gh3220Api.readVersion(row.typeValue);
+            return { key: row.key, version: version || '--' };
+          } catch {
+            return { key: row.key, version: t('version.readFailed') };
+          }
+        })
+      );
+      const byKey = new Map(results.map((item) => [item.key, item.version]));
+      setRows((current) =>
+        current.map((item) => ({ ...item, version: byKey.get(item.key) ?? item.version }))
+      );
+      // 顺带刷新设备信息（开放功能位 / MAX_LEN 等摘要）
+      void loadDeviceInfo();
       message.success(t('version.refreshSuccess'));
     } catch (err) {
       message.error(formatErrorMessage(err, t('version.readFailed')));
@@ -124,37 +154,40 @@ const VersionTab: React.FC = () => {
     }
   };
 
+  const selectedType = useGh3220CommandConfig((s) => s.versionType);
+  const setVersionType = useGh3220CommandConfig((s) => s.setConfig);
+
+  const matchedRow = useMemo(
+    () => rows.find((row) => `0x${row.typeValue.toString(16).padStart(2, '0')}` === selectedType),
+    [rows, selectedType]
+  );
+
   const columns: ColumnsType<VersionRow> = [
     {
       title: t('version.typeName'),
       dataIndex: 'typeName',
       key: 'typeName',
-      width: 120,
-      render: (name: string) => <Tag color="blue">{name}</Tag>,
+      width: 140,
+      render: (_: unknown, record: VersionRow) => (
+        <Tag color="blue">{lang === 'zh' ? record.nameZh : record.nameEn}</Tag>
+      ),
     },
     {
       title: t('version.typeValue'),
       dataIndex: 'typeValue',
       key: 'typeValue',
-      width: 90,
-      render: (value: string) => <code>{value}</code>,
-    },
-    {
-      title: t('version.description'),
-      dataIndex: 'description',
-      key: 'description',
-      width: 180,
-      render: (desc: string) => t(desc),
+      width: 100,
+      render: (value: number) => <code>0x{value.toString(16).padStart(2, '0').toUpperCase()}</code>,
     },
     {
       title: t('version.version'),
       dataIndex: 'version',
       key: 'version',
       render: (version: string) => {
-        const isSuccess = version !== '--' && version !== t('version.readFailed');
+        const isOk = version !== '--' && version !== t('version.readFailed');
         return (
           <Space>
-            {isSuccess ? (
+            {isOk ? (
               <CheckCircleOutlined style={{ color: token.colorSuccess }} />
             ) : (
               <CloseCircleOutlined style={{ color: token.colorTextDisabled }} />
@@ -167,14 +200,14 @@ const VersionTab: React.FC = () => {
     {
       title: t('version.action'),
       key: 'action',
-      width: 100,
+      width: 110,
       render: (_: unknown, record: VersionRow) => (
         <Button
           size="small"
           icon={<ReloadOutlined />}
           loading={refreshingKey === record.key}
           disabled={!connected}
-          onClick={() => handleRefreshOne(record)}
+          onClick={() => void handleRefreshOne(record)}
         >
           {t('version.refresh')}
         </Button>
@@ -191,15 +224,21 @@ const VersionTab: React.FC = () => {
           <Space size={8}>
             <Select
               size="small"
-              style={{ width: 230 }}
+              style={{ width: 240 }}
               value={selectedType}
-              options={GH3220_SELECT_OPTIONS.versionType(lang)}
-              onChange={setSelectedType}
+              options={rows.map((row) => ({
+                value: `0x${row.typeValue.toString(16).padStart(2, '0')}`,
+                label: `${lang === 'zh' ? row.nameZh : row.nameEn} · 0x${row.typeValue
+                  .toString(16)
+                  .padStart(2, '0')
+                  .toUpperCase()}`,
+              }))}
+              onChange={(value) => setVersionType({ versionType: value })}
             />
             <Button
               type="primary"
               icon={<ReloadOutlined />}
-              onClick={handleRefreshAll}
+              onClick={() => void handleRefreshAll()}
               loading={loadingAll}
               size="small"
               disabled={!connected}
@@ -214,13 +253,12 @@ const VersionTab: React.FC = () => {
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t('version.locateHint')}
           </Typography.Text>
-          {!matchedRow ? (
-            <Alert
-              type="info"
-              showIcon
-              message={`${selectedType} · ${t('version.typeSelect')}`}
-            />
-          ) : null}
+          {catalogError && (
+            <Alert type="warning" showIcon message={catalogError} />
+          )}
+          {!matchedRow && (
+            <Alert type="info" showIcon message={`${selectedType} · ${t('version.typeSelect')}`} />
+          )}
         </Space>
         <Table<VersionRow>
           columns={columns}
@@ -230,7 +268,7 @@ const VersionTab: React.FC = () => {
           pagination={false}
           onRow={(record) => ({
             style:
-              record.typeValue.toLowerCase() === selectedType.toLowerCase()
+              `0x${record.typeValue.toString(16).padStart(2, '0')}` === selectedType
                 ? { background: token.colorPrimaryBg, fontWeight: 600 }
                 : {},
           })}
@@ -262,4 +300,4 @@ const VersionTab: React.FC = () => {
   );
 };
 
-export default VersionTab;
+export default Gh3220VersionTab;

@@ -176,5 +176,6 @@
     "noAvailableDevice": "No available devices. Please open a port or connect a device first",
     "clickBindHint": "Select protocol and device then click \"Bind\" button",
     "confirmUnbind": "Are you sure you want to unbind?"
-  }
+  },
+  "data": "Data"
 }

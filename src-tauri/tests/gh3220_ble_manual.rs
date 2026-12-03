@@ -59,7 +59,9 @@ async fn ble_real_device_smoke() {
         enabled: true,
         output_dir: csv_dir.clone(),
         idle_close_secs: 0,
-    });
+        info_row: false,
+    })
+    .expect("设置 CSV 配置失败");
 
     let status = mgr
         .connect(Gh3220LinkConfig {

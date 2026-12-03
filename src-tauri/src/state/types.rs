@@ -440,8 +440,7 @@ impl Gh3036ChannelPreferences {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Gh3036CsvPreferences {
-    pub enabled: bool,
+pub struct Gh3036CsvPreferences {    pub enabled: bool,
     pub output_dir: String,
     /// CSV 空闲关闭时长（秒），0 = 不自动关闭。旧配置文件缺该字段时回落默认值。
     #[serde(default = "default_idle_close_secs")]
@@ -450,6 +449,142 @@ pub struct Gh3036CsvPreferences {
 
 fn default_idle_close_secs() -> u64 {
     crate::gh3036::DEFAULT_CSV_IDLE_CLOSE_SECS
+}
+
+/// 两芯片共用的 CSV 输出配置（计划 G1-S5 / 用户决策 D6）。
+///
+/// GH3036 与 GH3220 的 CSV 文件写进**同一个根目录**，只是子目录按功能名、
+/// 文件名按芯片前缀区分；因此目录与空闲关闭时长只配置一次。
+/// 「是否写 CSV」的开关仍按芯片独立，避免关掉一个芯片连带关掉另一个。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedCsvPreferences {
+    /// 两芯片共用的输出根目录
+    pub output_dir: String,
+    /// 空闲关闭时长（秒），0 = 不自动关闭
+    #[serde(default = "default_idle_close_secs")]
+    pub idle_close_secs: u64,
+    #[serde(default = "default_true")]
+    pub enabled_gh3036: bool,
+    #[serde(default = "default_true")]
+    pub enabled_gh3220: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// 仅反序列化旧配置缺少 csv 字段时使用空目录标记；全新配置仍使用正常默认值。
+fn missing_shared_csv() -> SharedCsvPreferences {
+    SharedCsvPreferences {
+        output_dir: String::new(),
+        ..SharedCsvPreferences::default_values()
+    }
+}
+
+/// 缺少旧 GH3036 字段表示它没有用户目录，不能用合成默认目录压过 GH3220。
+fn missing_legacy_gh3036_csv() -> Gh3036CsvPreferences {
+    Gh3036CsvPreferences {
+        output_dir: String::new(),
+        ..Gh3036CsvPreferences::default_values()
+    }
+}
+
+impl Default for SharedCsvPreferences {
+    fn default() -> Self {
+        Self::default_values()
+    }
+}
+
+/// 默认输出根目录：`<exe 目录>/data`（两芯片一致，不改成 app_data）
+pub fn default_csv_output_dir() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
+        .map(|exe_dir| exe_dir.join("data"))
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("data"))
+}
+
+impl SharedCsvPreferences {
+    pub fn default_values() -> Self {
+        Self {
+            output_dir: default_csv_output_dir(),
+            idle_close_secs: crate::gh3036::DEFAULT_CSV_IDLE_CLOSE_SECS,
+            enabled_gh3036: true,
+            enabled_gh3220: true,
+        }
+    }
+
+    /// 从两套旧配置迁移出共用配置（计划 G1-S5）。
+    ///
+    /// 规则（幂等）：
+    /// 1. `csv.output_dir` 已非空 → 不动，返回 `None`
+    /// 2. 仅 GH3036 有目录 → 用它的
+    /// 3. 仅 GH3220 有目录 → 用它的
+    /// 4. 两侧都有且不同 → 取 GH3036（先有且在用的一方），返回合并提示
+    /// 5. 两侧都为空 → 用默认目录
+    ///
+    /// 开关按各自旧值继承。
+    pub fn migrate_from_legacy(
+        csv: &mut SharedCsvPreferences,
+        legacy_gh3036: &Gh3036CsvPreferences,
+        legacy_gh3220: &Gh3220CsvPreferences,
+    ) -> Option<String> {
+        if !csv.output_dir.trim().is_empty() {
+            return None;
+        }
+
+        let gh3036_dir = legacy_gh3036.output_dir.trim();
+        let gh3220_dir = legacy_gh3220.output_dir.trim();
+
+        csv.enabled_gh3036 = legacy_gh3036.enabled;
+        csv.enabled_gh3220 = legacy_gh3220.enabled;
+        csv.idle_close_secs = if gh3036_dir.is_empty() && !gh3220_dir.is_empty() {
+            legacy_gh3220.idle_close_secs
+        } else {
+            legacy_gh3036.idle_close_secs
+        };
+        if gh3036_dir.is_empty() && gh3220_dir.is_empty() {
+            csv.output_dir = default_csv_output_dir();
+            return None;
+        }
+
+        let (dir, notice) = if gh3036_dir.is_empty() {
+            (gh3220_dir.to_string(), None)
+        } else if gh3220_dir.is_empty() || gh3036_dir == gh3220_dir {
+            (gh3036_dir.to_string(), None)
+        } else {
+            (
+                gh3036_dir.to_string(),
+                Some(format!(
+                    "CSV 目录已合并为 {gh3036_dir}（原 GH3220 为 {gh3220_dir}）"
+                )),
+            )
+        };
+
+        csv.output_dir = dir;
+        notice
+    }
+
+    /// GH3036 侧使用的 CSV 配置
+    pub fn to_gh3036_config(&self) -> crate::gh3036::CsvConfig {
+        crate::gh3036::CsvConfig {
+            enabled: self.enabled_gh3036,
+            output_dir: self.output_dir.clone(),
+            idle_close_secs: self.idle_close_secs,
+        }
+    }
+
+    /// GH3220 侧使用的 CSV 配置
+    pub fn to_gh3220_config(&self) -> crate::gh3220::Gh3220CsvConfig {
+        crate::gh3220::Gh3220CsvConfig {
+            enabled: self.enabled_gh3220,
+            output_dir: self.output_dir.clone(),
+            idle_close_secs: self.idle_close_secs,
+            info_row: true,
+        }
+    }
 }
 
 impl Default for Gh3036CsvPreferences {
@@ -586,6 +721,7 @@ impl Gh3220Preferences {
             enabled: self.csv.enabled,
             output_dir: self.csv.output_dir.clone(),
             idle_close_secs: self.csv.idle_close_secs,
+            info_row: true,
         }
     }
 }
@@ -762,7 +898,11 @@ pub struct Preferences {
     pub waveform: WaveformPreferences,
     #[serde(default = "Gh3036ChannelPreferences::default_values")]
     pub gh3036_channel: Gh3036ChannelPreferences,
-    #[serde(default = "Gh3036CsvPreferences::default_values")]
+    /// 两芯片共用的 CSV 输出配置（计划 G1-S5）
+    #[serde(default = "missing_shared_csv")]
+    pub csv: SharedCsvPreferences,
+    /// 旧字段：迁移来源 + 一版兼容，不再作为权威值
+    #[serde(default = "missing_legacy_gh3036_csv")]
     pub gh3036_csv: Gh3036CsvPreferences,
     #[serde(default = "Gh3220Preferences::default_values")]
     pub gh3220: Gh3220Preferences,
@@ -783,17 +923,195 @@ impl Preferences {
             ble: BlePreferences::default_values(),
             waveform: WaveformPreferences::default_values(),
             gh3036_channel: Gh3036ChannelPreferences::default_values(),
+            csv: SharedCsvPreferences::default_values(),
             gh3036_csv: Gh3036CsvPreferences::default_values(),
             gh3220: Gh3220Preferences::default_values(),
             menu_visibility: MenuVisibilityPreferences::default_values(),
         }
     }
+
+    /// 把两套旧的 CSV 目录迁移为共用配置（计划 G1-S5）。
+    ///
+    /// 返回合并提示（两芯片旧目录不同时才有），调用方决定是否展示/写回。
+    pub fn migrate_shared_csv(prefs: &mut Preferences) -> Option<String> {
+        let mut csv = prefs.csv.clone();
+        let notice =
+            SharedCsvPreferences::migrate_from_legacy(&mut csv, &prefs.gh3036_csv, &prefs.gh3220.csv);
+        prefs.csv = csv;
+        notice
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Gh3036CsvPreferences;
+    use super::{Gh3036CsvPreferences, SharedCsvPreferences};
     use crate::gh3036::DEFAULT_CSV_IDLE_CLOSE_SECS;
+
+    fn gh3036_csv(dir: &str, enabled: bool) -> Gh3036CsvPreferences {
+        Gh3036CsvPreferences {
+            enabled,
+            output_dir: dir.to_string(),
+            idle_close_secs: DEFAULT_CSV_IDLE_CLOSE_SECS,
+        }
+    }
+
+    fn gh3220_csv(dir: &str, enabled: bool) -> super::Gh3220CsvPreferences {
+        super::Gh3220CsvPreferences {
+            enabled,
+            output_dir: dir.to_string(),
+            idle_close_secs: DEFAULT_CSV_IDLE_CLOSE_SECS,
+        }
+    }
+
+    fn empty_csv() -> SharedCsvPreferences {
+        SharedCsvPreferences {
+            output_dir: String::new(),
+            idle_close_secs: 99,
+            enabled_gh3036: true,
+            enabled_gh3220: true,
+        }
+    }
+
+    #[test]
+    fn legacy_yaml_csv_preserves_existing_settings() {
+        let mut prefs: super::Preferences = serde_yaml::from_str(
+            "gh3036Csv:\n  enabled: false\n  outputDir: /existing/3036\n  idleCloseSecs: 42\ngh3220:\n  csv:\n    enabled: false\n    outputDir: /existing/3220\n    idleCloseSecs: 17\n",
+        ).unwrap();
+        super::Preferences::migrate_shared_csv(&mut prefs);
+        assert_eq!(prefs.csv.output_dir, "/existing/3036");
+        assert!(!prefs.csv.enabled_gh3036);
+        assert!(!prefs.csv.enabled_gh3220);
+        assert_eq!(prefs.csv.idle_close_secs, 42);
+        let encoded = serde_yaml::to_string(&prefs).unwrap();
+        let mut reloaded: super::Preferences = serde_yaml::from_str(&encoded).unwrap();
+        assert!(super::Preferences::migrate_shared_csv(&mut reloaded).is_none());
+        assert_eq!(reloaded.csv.output_dir, "/existing/3036");
+        assert_eq!(reloaded.csv.idle_close_secs, 42);
+        assert!(!reloaded.csv.enabled_gh3036);
+    }
+
+    #[test]
+    fn legacy_yaml_csv_uses_only_configured_chip_timeout() {
+        let mut prefs: super::Preferences = serde_yaml::from_str(
+            "gh3036Csv:\n  enabled: false\n  outputDir: ''\ngh3220:\n  csv:\n    enabled: true\n    outputDir: /existing/3220\n    idleCloseSecs: 17\n",
+        ).unwrap();
+        super::Preferences::migrate_shared_csv(&mut prefs);
+        assert_eq!(prefs.csv.output_dir, "/existing/3220");
+        assert_eq!(prefs.csv.idle_close_secs, 17);
+        assert!(!prefs.csv.enabled_gh3036);
+        assert!(prefs.csv.enabled_gh3220);
+    }
+
+    #[test]
+    fn legacy_yaml_csv_missing_gh3036_does_not_override_gh3220() {
+        let mut prefs: super::Preferences = serde_yaml::from_str(
+            "gh3220:\n  csv:\n    enabled: false\n    outputDir: /existing/3220-only\n    idleCloseSecs: 17\n",
+        ).unwrap();
+        assert!(super::Preferences::migrate_shared_csv(&mut prefs).is_none());
+        assert_eq!(prefs.csv.output_dir, "/existing/3220-only");
+        assert_eq!(prefs.csv.idle_close_secs, 17);
+        assert!(prefs.csv.enabled_gh3036);
+        assert!(!prefs.csv.enabled_gh3220);
+    }
+
+    #[test]
+    fn legacy_yaml_csv_missing_both_uses_normal_defaults() {
+        let mut prefs: super::Preferences = serde_yaml::from_str("{}").unwrap();
+        super::Preferences::migrate_shared_csv(&mut prefs);
+        let defaults = super::Preferences::default();
+        assert_eq!(prefs.csv.output_dir, defaults.csv.output_dir);
+        assert_eq!(prefs.csv.idle_close_secs, defaults.csv.idle_close_secs);
+        assert!(prefs.csv.enabled_gh3036 && prefs.csv.enabled_gh3220);
+    }
+
+    #[test]
+    fn new_preferences_keep_usable_shared_csv_defaults() {
+        let prefs = super::Preferences::default();
+        assert!(!prefs.csv.output_dir.is_empty());
+        assert!(prefs.csv.enabled_gh3036 && prefs.csv.enabled_gh3220);
+    }
+
+    #[test]
+    fn migrate_prefers_gh3036_when_both_present() {
+        let mut csv = empty_csv();
+        let notice = SharedCsvPreferences::migrate_from_legacy(
+            &mut csv,
+            &gh3036_csv("D:/a", true),
+            &gh3220_csv("D:/b", false),
+        );
+        assert_eq!(csv.output_dir, "D:/a");
+        assert!(notice.is_some(), "两侧目录不同应给出合并提示");
+        assert!(csv.enabled_gh3036);
+        assert!(!csv.enabled_gh3220);
+    }
+
+    #[test]
+    fn migrate_from_gh3220_only() {
+        let mut csv = empty_csv();
+        let notice = SharedCsvPreferences::migrate_from_legacy(
+            &mut csv,
+            &gh3036_csv("   ", true),
+            &gh3220_csv("D:/only3220", true),
+        );
+        assert_eq!(csv.output_dir, "D:/only3220");
+        assert!(notice.is_none());
+    }
+
+    #[test]
+    fn migrate_from_gh3036_only() {
+        let mut csv = empty_csv();
+        SharedCsvPreferences::migrate_from_legacy(
+            &mut csv,
+            &gh3036_csv("D:/only3036", false),
+            &gh3220_csv("", true),
+        );
+        assert_eq!(csv.output_dir, "D:/only3036");
+        assert!(!csv.enabled_gh3036);
+    }
+
+    #[test]
+    fn migrate_both_empty_uses_default_dir() {
+        let mut csv = empty_csv();
+        SharedCsvPreferences::migrate_from_legacy(&mut csv, &gh3036_csv("", true), &gh3220_csv("", true));
+        assert!(!csv.output_dir.trim().is_empty(), "空配置应回落到默认目录");
+    }
+
+    #[test]
+    fn migrate_is_idempotent() {
+        let mut csv = empty_csv();
+        SharedCsvPreferences::migrate_from_legacy(
+            &mut csv,
+            &gh3036_csv("D:/a", true),
+            &gh3220_csv("D:/b", true),
+        );
+        let migrated = csv.output_dir.clone();
+
+        let second = SharedCsvPreferences::migrate_from_legacy(
+            &mut csv,
+            &gh3036_csv("D:/a", true),
+            &gh3220_csv("D:/b", true),
+        );
+        assert!(second.is_none(), "已迁移过不应再次迁移");
+        assert_eq!(csv.output_dir, migrated);
+    }
+
+    #[test]
+    fn shared_csv_maps_both_chip_configs() {
+        let csv = SharedCsvPreferences {
+            output_dir: "D:/shared".to_string(),
+            idle_close_secs: 7,
+            enabled_gh3036: true,
+            enabled_gh3220: false,
+        };
+        let gh3036 = csv.to_gh3036_config();
+        let gh3220 = csv.to_gh3220_config();
+
+        assert_eq!(gh3036.output_dir, "D:/shared");
+        assert_eq!(gh3220.output_dir, "D:/shared");
+        assert!(gh3036.enabled);
+        assert!(!gh3220.enabled);
+        assert_eq!(gh3220.idle_close_secs, 7);
+    }
 
     #[test]
     fn legacy_csv_preferences_without_idle_close_fall_back_to_default() {

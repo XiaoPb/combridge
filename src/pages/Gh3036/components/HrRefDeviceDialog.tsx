@@ -104,7 +104,7 @@ const HrRefDeviceDialog: React.FC<HrRefDeviceDialogProps> = ({
             size="small"
             icon={isSelected ? <CheckCircleOutlined /> : undefined}
             loading={isConnecting}
-            disabled={isMonitoring || isConnecting}
+            disabled={isMonitoring || connecting !== null}
             onClick={() => handleSelectDevice(record)}
           >
             {isSelected ? t('monitor.hrRefSelected') : t('monitor.hrRefSelect')}
@@ -132,8 +132,8 @@ const HrRefDeviceDialog: React.FC<HrRefDeviceDialogProps> = ({
       onCancel={onCancel}
       footer={null}
       width={500}
-      maskClosable={!isMonitoring}
-      closable={!isMonitoring}
+      maskClosable={false}
+      closable
     >
       <div style={{ marginBottom: 16 }}>
         <Text type="secondary">{t('monitor.hrRefHintConnected')}</Text>
@@ -169,7 +169,7 @@ const HrRefDeviceDialog: React.FC<HrRefDeviceDialogProps> = ({
         <Button
           icon={<ReloadOutlined />}
           onClick={loadConnectedDevices}
-          disabled={loading || isMonitoring}
+          disabled={loading || isMonitoring || connecting !== null}
           loading={loading}
         >
           {t('monitor.hrRefRefresh')}
@@ -196,8 +196,8 @@ const HrRefDeviceDialog: React.FC<HrRefDeviceDialogProps> = ({
       </Spin>
 
       <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
-        <Button onClick={onCancel} disabled={isMonitoring}>
-          {t('common:close')}
+        <Button onClick={onCancel}>
+          {t('common:common.close')}
         </Button>
       </div>
     </Modal>

@@ -8,6 +8,11 @@ interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: ReactNode;
   onReset?: () => void;
+  /**
+   * 重置标识（通常是路由 pathname）。
+   * 值变化时自动清除错误态 —— 此前一页抛错后切到别的页仍停在错误页。
+   */
+  resetKey?: string;
 }
 
 interface ErrorBoundaryState {
@@ -62,7 +67,9 @@ function ErrorDisplay({ error, errorInfo, onReset }: ErrorDisplayProps) {
                     fontSize: 12,
                     overflow: 'auto',
                     maxHeight: 200,
-                    backgroundColor: '#f5f5f5',
+                    // 原先硬编码 #f5f5f5 在深色模式是一块刺眼白底
+                    backgroundColor: 'var(--bg-tertiary)',
+                    color: 'var(--text-primary)',
                     padding: 12,
                     borderRadius: 4,
                   }}
@@ -95,6 +102,17 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     this.setState({ errorInfo });
     console.error('ErrorBoundary caught an error:', error, errorInfo);
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps): void {
+    // 路由变化 → 错误态自动清除，避免错误页「粘」在导航上
+    if (
+      this.state.hasError &&
+      this.props.resetKey !== undefined &&
+      prevProps.resetKey !== this.props.resetKey
+    ) {
+      this.setState({ hasError: false, error: null, errorInfo: null });
+    }
   }
 
   handleReset = (): void => {

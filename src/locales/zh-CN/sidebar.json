@@ -9,7 +9,8 @@
     "ota": "OTA 升级",
     "protocol": "协议",
     "waveform": "波形图",
-    "system": "系统"
+    "system": "系统",
+    "device": "设备"
   },
   "collapse": "收起菜单"
 }

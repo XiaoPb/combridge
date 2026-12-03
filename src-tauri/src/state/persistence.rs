@@ -135,7 +135,7 @@ impl StatePersistence {
             .await
             .map_err(|e| ComBridgeError::io(format!("读取偏好设置文件失败: {}", e)))?;
 
-        let prefs: Preferences = match serde_yaml::from_str(&content) {
+        let mut prefs: Preferences = match serde_yaml::from_str(&content) {
             Ok(p) => p,
             Err(e) => {
                 warn!("解析偏好设置文件失败: {}, 使用默认值", e);
@@ -143,8 +143,22 @@ impl StatePersistence {
             }
         };
 
-        let mut prefs_guard = self.preferences.write().await;
-        *prefs_guard = Some(prefs.clone());
+        // 计划 G1-S5：把两套旧的 CSV 目录合并成一份（幂等，只在首次生效）
+        let needs_csv_migration = prefs.csv.output_dir.trim().is_empty();
+        let migrated = Preferences::migrate_shared_csv(&mut prefs);
+        if let Some(ref notice) = migrated {
+            info!("[Preferences] {notice}");
+        }
+        {
+            let mut prefs_guard = self.preferences.write().await;
+            *prefs_guard = Some(prefs.clone());
+        }
+        if needs_csv_migration {
+            // 所有旧配置迁移都写回；目录冲突提示不是迁移发生与否的标记。
+            if let Err(e) = self.save_preferences(&prefs).await {
+                warn!("[Preferences] 迁移后的偏好写回失败: {e}");
+            }
+        }
 
         info!("偏好设置已从 {:?} 加载", self.preferences_path);
         Ok(prefs)
@@ -153,6 +167,35 @@ impl StatePersistence {
     pub async fn get_cached_preferences(&self) -> Option<Preferences> {
         let prefs_guard = self.preferences.read().await;
         prefs_guard.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_yaml_csv_migration_is_written_without_conflicting_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.yaml");
+        tokio::fs::write(&path,
+            "gh3036Csv:\n  enabled: false\n  outputDir: /existing/shared\n  idleCloseSecs: 42\ngh3220:\n  csv:\n    enabled: true\n    outputDir: /existing/shared\n    idleCloseSecs: 17\n",
+        ).await.unwrap();
+        let persistence = StatePersistence {
+            state_path: root.path().join("state.json"),
+            preferences_path: path.clone(),
+            preferences: RwLock::new(None),
+        };
+        let loaded = persistence.load_preferences().await.unwrap();
+        assert_eq!(loaded.csv.output_dir, "/existing/shared");
+        assert!(!loaded.csv.enabled_gh3036);
+        assert_eq!(loaded.csv.idle_close_secs, 42);
+        let persisted: serde_yaml::Value = serde_yaml::from_str(&tokio::fs::read_to_string(&path).await.unwrap()).unwrap();
+        assert_eq!(persisted["csv"]["outputDir"].as_str(), Some("/existing/shared"));
+        let loaded_again = persistence.load_preferences().await.unwrap();
+        assert_eq!(loaded_again.csv.output_dir, loaded.csv.output_dir);
+        assert_eq!(loaded_again.csv.idle_close_secs, 42);
+        assert!(!loaded_again.csv.enabled_gh3036);
     }
 }
 

@@ -39,14 +39,12 @@
   "selectFile": "Select File",
   "selectTabHint": "Please select a tab to display",
   "jsonEditMode": "JSON Edit Mode",
-
   "tabs": {
     "dashboard": "Dashboard",
     "console": "Console",
     "settings": "Settings",
     "jsonEditor": "JSON Editor"
   },
-
   "console": {
     "title": "Console",
     "timestamp": "Timestamp",
@@ -58,7 +56,6 @@
     "clear": "Clear",
     "noData": "No Data"
   },
-
   "settings": {
     "title": "Settings",
     "dataSource": "Data Source",
@@ -91,9 +88,9 @@
     "notSelected": "Not Selected",
     "baudRate": "Baud Rate",
     "device": "Device",
-    "notConnected": "Not Connected"
+    "notConnected": "Not Connected",
+    "selectDevice": "Select device"
   },
-
   "jsonEditor": {
     "title": "JSON Editor",
     "newFile": "New",
@@ -151,9 +148,9 @@
     "copy": "Copy",
     "copySuccess": "Copied to clipboard",
     "copyError": "Copy failed",
-    "download": "Download"
+    "download": "Download",
+    "preview": "Preview"
   },
-
   "widgetTypes": {
     "lineChart": "Line Chart",
     "lineChartDesc": "Display data trends over time",
@@ -174,14 +171,12 @@
     "bar": "Bar Chart",
     "custom": "Custom"
   },
-
   "dataSource": {
     "serial": "Serial",
     "ble": "BLE",
     "file": "File",
     "manual": "Manual Input"
   },
-
   "parser": {
     "title": "Parser Configuration",
     "selectParser": "Select Parser",
@@ -216,9 +211,9 @@
     "importSuccess": "Script imported",
     "importError": "Failed to import script",
     "mergeSuccess": "Fields merged",
-    "mergeError": "Failed to merge fields"
+    "mergeError": "Failed to merge fields",
+    "mergeJson": "Merge JSON"
   },
-
   "widget": {
     "title": "Widget Configuration",
     "add": "Add Widget",
@@ -240,7 +235,6 @@
     "noDataKey": "Please enter data key",
     "properties": "Widget Properties"
   },
-
   "jsonImport": {
     "title": "Generate Parser from JSON",
     "selectFile": "Select File",
@@ -261,7 +255,6 @@
     "generateError": "Failed to generate script",
     "sample": "Sample"
   },
-
   "jsonMerge": {
     "title": "Merge Fields to Script",
     "selectScript": "Select Target Script",
@@ -282,7 +275,6 @@
     "new": "New",
     "sample": "Sample"
   },
-
   "running": {
     "noDataSource": "Please select a data source",
     "noDevice": "Please select a device",
@@ -291,5 +283,6 @@
     "startSuccess": "Data reception started",
     "stopSuccess": "Data reception stopped",
     "parseError": "Failed to parse data"
-  }
+  },
+  "send": "Send"
 }

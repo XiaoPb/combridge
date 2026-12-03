@@ -10,6 +10,9 @@ import type {
   Gh3220Status,
   Gh3220CommandCodeDto,
   Gh3220NamedValueDto,
+  Gh3220FactoryProgress,
+  Gh3220FactoryResult,
+  Gh3220ValidateReport,
 } from '../types/gh3220';
 
 export const gh3220Api = {
@@ -109,12 +112,84 @@ export const gh3220Api = {
     return invoke<void>('gh3220_update_preferences', { prefs });
   },
 
+  /**
+   * 单独保存 CSV 偏好（对齐 `update_gh3036_csv_preferences`）。
+   *
+   * 计划 W4：整包 `updatePreferences` 会带上其它字段，容易把未修改项覆盖成默认；
+   * 这个入口只改 CSV 三项，并立即同步到后端 manager（含目录变更重建 writer）。
+   */
+  updateCsvPreferences(params: {
+    enabled: boolean;
+    outputDir: string;
+    idleCloseSecs?: number;
+  }): Promise<void> {
+    return invoke<void>('update_gh3220_csv_preferences', {
+      enabled: params.enabled,
+      outputDir: params.outputDir,
+      idleCloseSecs: params.idleCloseSecs,
+    });
+  },
+
   /** §6.6 方案 B：后端目录（旧版本二进制没有这两个命令，调用方需容错回退） */
   getVersionTypes(): Promise<Gh3220NamedValueDto[]> {
     return invoke<Gh3220NamedValueDto[]>('gh3220_get_version_types');
   },
 
+  /** 单读某一类版本（计划 G2-S2：版本页单项刷新） */
+  readVersion(verType: number): Promise<string> {
+    return invoke<string>('gh3220_read_version', { verType });
+  },
+
   getCommandCodes(): Promise<Gh3220CommandCodeDto[]> {
     return invoke<Gh3220CommandCodeDto[]>('gh3220_get_command_codes');
+  },
+  /* ----------------------------- 产测（S7） ----------------------------- */
+
+  /**
+   * 校验卡控 YAML + 各测项 ini 是否齐备（只读）。
+   *
+   * `compute_mode=mcu` 时不需要 ini，`configDir` 传空串即可。
+   */
+  factoryTestValidateConfig(
+    configPath: string,
+    configDir: string
+  ): Promise<Gh3220ValidateReport> {
+    return invoke<Gh3220ValidateReport>('gh3220_factory_test_validate_config', {
+      configPath,
+      configDir,
+    });
+  },
+
+  /** 解析单个 ini 并返回摘要（只读，预览用） */
+  parseIni(path: string): Promise<Gh3220ValidateReport> {
+    return invoke<Gh3220ValidateReport>('gh3220_parse_ini', { path });
+  },
+
+  /** 启动一轮产测；`configDir` 在 `compute_mode=mcu` 时可传空串 */
+  factoryTestStart(
+    configPath: string,
+    configDir: string
+  ): Promise<Gh3220FactoryResult> {
+    return invoke<Gh3220FactoryResult>('gh3220_factory_test_start', {
+      configPath,
+      configDir,
+    });
+  },
+
+  factoryTestStop(): Promise<void> {
+    return invoke<void>('gh3220_factory_test_stop');
+  },
+
+  /** 确认已切换测试环境，继续（对应 GH3036 的 environment_switch 等待点） */
+  factoryTestContinue(): Promise<void> {
+    return invoke<void>('gh3220_factory_test_continue');
+  },
+
+  factoryTestStatus(): Promise<Gh3220FactoryProgress> {
+    return invoke<Gh3220FactoryProgress>('gh3220_factory_test_status');
+  },
+
+  factoryTestGetResult(): Promise<Gh3220FactoryResult | null> {
+    return invoke<Gh3220FactoryResult | null>('gh3220_factory_test_get_result');
   },
 };

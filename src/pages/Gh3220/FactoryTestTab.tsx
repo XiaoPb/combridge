@@ -8,6 +8,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd';
@@ -15,6 +16,7 @@ import type { ColumnsType } from 'antd/es/table';
 import {
   ExperimentOutlined,
   FolderOpenOutlined,
+  InfoCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
@@ -23,6 +25,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { useTranslation } from 'react-i18next';
 import { gh3220Api } from '../../api/gh3220';
 import type {
+  FactoryComputeMode,
   Gh3220FactoryProgress,
   Gh3220FactoryResult,
   Gh3220FactoryStatus,
@@ -38,37 +41,60 @@ const { Text, Paragraph } = Typography;
 /** 终态：轮询可以停 */
 const TERMINAL_STATUSES: Gh3220FactoryStatus[] = ['completed', 'failed', 'stopped'];
 
-/**
- * GH3220 产测页（S7）。
- *
- * 内容与流程与 GH3036 一致：
- * Prepare→ChipInit→Uuid→BaseNoise→PpgNoise→Lpctr→**EnvironmentSwitch**→Lplctr→Cleanup
- *
- * GH3220 特有的输入：
- * - 卡控 YAML（`config/factory/factory_config_GH3220.yaml`）
- * - 测试配置目录（内含 Base_Noise / PPG_Noise / LPCTR / LPLCTR 四份 ini）
- */
+/** GH3220 产测：模式以所选 YAML 的 compute_mode 为准；mcu 无需 ini 目录。 */
 const Gh3220FactoryTestTab: React.FC = () => {
   const { t } = useTranslation('gh3220');
 
   const [configPath, setConfigPath] = useState<string | null>(null);
   const [configDir, setConfigDir] = useState<string | null>(null);
+  // 对话框可能交错返回；回调必须使用最近已接受的完整输入，而非打开时的快照。
+  const inputs = useRef<{ config: string | null; dir: string | null }>({ config: null, dir: null });
   const [report, setReport] = useState<Gh3220ValidateReport | null>(null);
-  /**
-   * `running` 不再单独维护：它是 `progress.status` 的派生值。
-   * 两个真相源会导致「点了中止但 UI 仍显示运行中」「切页签回来按钮全灰」等问题。
-   */
+  /** 后端状态与本地启动请求分别跟踪；请求结束前保持操作锁。 */
   const [progress, setProgress] = useState<Gh3220FactoryProgress | null>(null);
   const [result, setResult] = useState<Gh3220FactoryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 本轮产测耗时（毫秒）：只在结果返回时冻结，不随重渲染变化 */
   const [durationMs, setDurationMs] = useState<number | null>(null);
 
+  const [starting, setStarting] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const validationVersion = useRef(0);
+  const resultVersion = useRef(0);
+  const activeRun = useRef(false);
+
   const pollTimer = useRef<number | null>(null);
   /** 组件是否仍挂载：避免卸载后 setState */
   const alive = useRef(true);
   /** 轮询请求是否在途：避免慢响应导致进度回跳 */
   const inFlight = useRef(false);
+
+  const computeMode: FactoryComputeMode | null = report?.computeMode ?? null;
+  const isMcu = computeMode === 'mcu';
+  /** 模式未知时既不要求 ini、也不跳过：按「配置要先校验通过」处理 */
+  const modeKnown = computeMode !== null;
+
+  /** 后端状态决定是否需要人工切换环境。 */
+  const waitingSwitch = progress?.status === 'waiting_for_environment_switch';
+  const running = starting || progress?.status === 'running' || waitingSwitch;
+  const locked = running;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+
+  const loadResult = useCallback(async () => {
+    const version = resultVersion.current;
+    try {
+      const next = await gh3220Api.factoryTestGetResult();
+      if (alive.current && version === resultVersion.current && !activeRun.current) {
+        setResult(next ?? null);
+        setDurationMs(null);
+      }
+    } catch (err) {
+      if (alive.current && version === resultVersion.current) {
+        setError(formatErrorMessage(err, t('factory.runFailed')));
+      }
+    }
+  }, [t]);
 
   const stopPolling = useCallback(() => {
     if (pollTimer.current !== null) {
@@ -85,19 +111,18 @@ const Gh3220FactoryTestTab: React.FC = () => {
     };
   }, [stopPolling]);
 
-  const statusOf = progress?.status;
-  const waitingSwitch = statusOf === 'waiting_for_environment_switch';
-  const running = statusOf === 'running' || waitingSwitch;
-  const stopped = statusOf === 'stopped';
-
   /** 拉一次后端状态（带 catch 与在途去重） */
   const syncStatus = useCallback(async () => {
     if (inFlight.current) return null;
     inFlight.current = true;
     try {
+      const version = resultVersion.current;
       const next = await gh3220Api.factoryTestStatus();
-      if (!alive.current) return null;
+      if (!alive.current || version !== resultVersion.current) return null;
       setProgress(next);
+      if (TERMINAL_STATUSES.includes(next.status) && !activeRun.current) {
+        await loadResult();
+      }
       return next;
     } catch {
       // 设备断开 / 未托管时会 reject；不要让 interval 每秒刷未处理拒绝
@@ -106,7 +131,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
     } finally {
       inFlight.current = false;
     }
-  }, [stopPolling]);
+  }, [stopPolling, loadResult]);
 
   /**
    * 页签切回来时同步一次后端状态。
@@ -117,15 +142,20 @@ const Gh3220FactoryTestTab: React.FC = () => {
    */
   useEffect(() => {
     void syncStatus().then((next) => {
-      if (!next) return;
-      if (next.status === 'running' || next.status === 'waiting_for_environment_switch') {
-        void gh3220Api.factoryTestGetResult().then((r) => {
-          if (alive.current && r) setResult(r);
-        });
-      } else {
-        void gh3220Api.factoryTestGetResult().then((r) => {
-          if (alive.current) setResult(r ?? null);
-        });
+      if (!alive.current || !next) return;
+      if (next.status === 'idle') void loadResult();
+      // 产测在后台仍在跑：恢复轮询，否则切回来按钮全可点，
+      // 点「启动」只会拿到 FACTORY_BUSY
+      if (
+        next &&
+        (next.status === 'running' || next.status === 'waiting_for_environment_switch') &&
+        pollTimer.current === null
+      ) {
+        pollTimer.current = window.setInterval(() => {
+          void syncStatus().then((s) => {
+            if (s && TERMINAL_STATUSES.includes(s.status)) stopPolling();
+          });
+        }, 500);
       }
     });
     // 只在挂载时同步一次
@@ -133,16 +163,24 @@ const Gh3220FactoryTestTab: React.FC = () => {
   }, []);
 
   const validate = useCallback(
-    async (config: string, dir: string) => {
+    async (config: string, dir: string | null) => {
+      const version = ++validationVersion.current;
+      setValidating(true);
+      setReport(null);
+      setError(null);
       try {
-        const next = await gh3220Api.factoryTestValidateConfig(config, dir);
+        const next = await gh3220Api.factoryTestValidateConfig(config, dir ?? '');
+        if (!alive.current || version !== validationVersion.current) return null;
         setReport(next);
         setError(next.errors.length > 0 ? next.errors.join('\n') : null);
         return next;
       } catch (err) {
+        if (!alive.current || version !== validationVersion.current) return null;
         setError(formatErrorMessage(err, t('factory.validationFailed')));
         setReport(null);
         return null;
+      } finally {
+        if (alive.current && version === validationVersion.current) setValidating(false);
       }
     },
     [t]
@@ -153,23 +191,35 @@ const Gh3220FactoryTestTab: React.FC = () => {
       multiple: false,
       filters: [{ name: 'YAML', extensions: ['yaml', 'yml'] }],
     });
-    if (typeof selected !== 'string') return;
+    if (!alive.current || typeof selected !== 'string' || lockedRef.current) return;
+    // 对话框返回时重新检查锁，避免等待选择期间任务已启动。
+    resultVersion.current += 1;
+    inputs.current.config = selected;
     setConfigPath(selected);
-    if (configDir) await validate(selected, configDir);
+    setResult(null);
+    setDurationMs(null);
+    await validate(selected, inputs.current.dir);
   };
 
   const pickConfigDir = async () => {
     const selected = await open({ directory: true, multiple: false });
-    if (typeof selected !== 'string') return;
+    if (!alive.current || typeof selected !== 'string' || lockedRef.current) return;
+    inputs.current.dir = selected;
     setConfigDir(selected);
-    if (configPath) await validate(configPath, selected);
+    if (inputs.current.config) await validate(inputs.current.config, selected);
   };
 
+  /** 能否启动：配置必须有且已校验出模式；app 模式还必须选好 ini 目录 */
+  const canStart = !!configPath && !validating && report?.errors.length === 0 && modeKnown && (isMcu || !!configDir);
+
   const handleStart = async () => {
-    if (!configPath || !configDir) {
-      message.error(t('factory.pickInputsFirst'));
-      return;
-    }
+    if (lockedRef.current || activeRun.current || !canStart) return;
+    if (!configPath) return;
+
+    activeRun.current = true;
+    lockedRef.current = true;
+    resultVersion.current += 1;
+    setStarting(true);
     setError(null);
     setResult(null);
     setDurationMs(null);
@@ -180,9 +230,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
       message: '',
     });
 
-    // 计时用 monotonic 时钟，且在结果返回时**冻结**：
-    // 之前在渲染期用 Date.now() - result.timestamp 计算，导致产测结束后
-    // 页面挂机时数字仍持续增长（挂 10 分钟显示 600s），用户会当成真实耗时。
+    // 用 monotonic 时钟测量当前启动请求，收到结果后冻结耗时。
     const startedAt = performance.now();
 
     pollTimer.current = window.setInterval(() => {
@@ -194,7 +242,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
     }, 500);
 
     try {
-      const outcome = await gh3220Api.factoryTestStart(configPath, configDir);
+      const outcome = await gh3220Api.factoryTestStart(configPath, configDir ?? '');
       if (!alive.current) return;
       setResult(outcome);
       setDurationMs(performance.now() - startedAt);
@@ -209,16 +257,21 @@ const Gh3220FactoryTestTab: React.FC = () => {
       if (alive.current) setError(formatErrorMessage(err, t('factory.runFailed')));
     } finally {
       stopPolling();
-      await syncStatus();
+      if (alive.current) {
+        await syncStatus();
+        setStarting(false);
+      }
+      activeRun.current = false;
     }
   };
 
   const handleStop = async () => {
     try {
       await gh3220Api.factoryTestStop();
+      if (!alive.current) return;
       message.info(t('factory.stopRequested'));
-      // 立刻反映「已请求中止」，不要让 UI 停在运行态直到本轮采集窗口结束
-      setProgress((prev) => (prev ? { ...prev, status: 'stopped' } : prev));
+      // 请求中止后继续等待后端终态，避免旧任务尚未退出就再次启动。
+      await syncStatus();
     } catch (err) {
       message.error(formatErrorMessage(err, t('factory.runFailed')));
     }
@@ -273,22 +326,63 @@ const Gh3220FactoryTestTab: React.FC = () => {
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: '8px 0' }}>
       <Space direction="vertical" size={8} style={{ width: '100%' }}>
-        <Card size="small" title={t('factory.configTitle')}>
+        <Card
+          size="small"
+          title={t('factory.configTitle')}
+          extra={
+            // 只读展示，不做成开关：模式来自 YAML，做成能拨的开关会让人
+            // 以为「拨了但没生效」。要换模式就换一份 YAML。
+            <Tooltip title={t('factory.modeHint')}>
+              <Space size={6}>
+                <Text type="secondary">{t('factory.computeMode')}</Text>
+                <Tag color={modeKnown ? (isMcu ? 'purple' : 'blue') : 'default'}>
+                  {modeKnown ? (isMcu ? t('factory.modeMcu') : t('factory.modeApp')) : '--'}
+                </Tag>
+                <InfoCircleOutlined />
+              </Space>
+            </Tooltip>
+          }
+        >
           <Space direction="vertical" size={8} style={{ width: '100%' }}>
             <Space wrap>
               <Text style={{ width: 96, display: 'inline-block' }}>{t('factory.testItems')}</Text>
               <Text code>{configPath ?? t('factory.notSelected')}</Text>
-              <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void pickConfig()}>
+              <Button size="small" disabled={locked} icon={<FolderOpenOutlined />} onClick={() => void pickConfig()}>
                 {t('factory.selectFile')}
               </Button>
             </Space>
+
             <Space wrap>
               <Text style={{ width: 96, display: 'inline-block' }}>{t('factory.configDir')}</Text>
-              <Text code>{configDir ?? t('factory.notSelected')}</Text>
-              <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void pickConfigDir()}>
-                {t('factory.selectDir')}
-              </Button>
+              {isMcu ? (
+                <Text type="secondary">{t('factory.mcuNeedsNoDir')}</Text>
+              ) : (
+                <>
+                  <Text code>{configDir ?? t('factory.notSelected')}</Text>
+                  <Button
+                    size="small"
+                    icon={<FolderOpenOutlined />}
+                    disabled={locked}
+                    onClick={() => void pickConfigDir()}
+                  >
+                    {t('factory.selectDir')}
+                  </Button>
+                </>
+              )}
             </Space>
+
+            <Space size={8} wrap>
+              {report && (
+                <Tag color="blue">
+                  {t('factory.summary', {
+                    total: report.totalTests,
+                    enabled: report.enabledTests,
+                  })}
+                </Tag>
+              )}
+            </Space>
+
+            {isMcu && <Alert type="info" showIcon message={t('factory.mcuHint')} />}
 
             {resolvedRows.length > 0 && (
               <Table
@@ -301,25 +395,12 @@ const Gh3220FactoryTestTab: React.FC = () => {
               />
             )}
 
-            {report && (
-              <Space size={8} wrap>
-                <Tag color="blue">
-                  {t('factory.summary', {
-                    total: report.totalTests,
-                    enabled: report.enabledTests,
-                  })}
-                </Tag>
-              </Space>
-            )}
-
             {error && (
               <Alert
                 type="error"
                 showIcon
                 message={t('factory.errorsPrefix')}
-                description={
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{error}</pre>
-                }
+                description={<pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{error}</pre>}
               />
             )}
           </Space>
@@ -334,7 +415,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
                 size="small"
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                disabled={running || !configPath || !configDir}
+                disabled={running || !canStart}
                 onClick={() => void handleStart()}
               >
                 {t('factory.start')}
@@ -356,9 +437,8 @@ const Gh3220FactoryTestTab: React.FC = () => {
                 size="small"
                 icon={<ReloadOutlined />}
                 onClick={() => {
-                  void syncStatus();
-                  void gh3220Api.factoryTestGetResult().then((r) => {
-                    if (alive.current) setResult(r ?? null);
+                  void syncStatus().then((next) => {
+                    if (next?.status === 'idle') void loadResult();
                   });
                 }}
               >
@@ -371,11 +451,11 @@ const Gh3220FactoryTestTab: React.FC = () => {
             <Space size={8} wrap>
               <Tag
                 color={
-                  waitingSwitch ? 'warning' : running ? 'processing' : stopped ? 'default' : 'default'
+                  waitingSwitch ? 'warning' : running ? 'processing' : 'default'
                 }
               >
-                {t(`factory.status.${statusOf ?? 'idle'}`, {
-                  defaultValue: statusOf ?? 'idle',
+                {t(`factory.status.${progress?.status ?? 'idle'}`, {
+                  defaultValue: progress?.status ?? 'idle',
                 })}
               </Tag>
               {progress?.currentStep && <Text type="secondary">{progress.currentStep}</Text>}
@@ -386,11 +466,7 @@ const Gh3220FactoryTestTab: React.FC = () => {
               // 等待人工操作时不能显示「还在跑」的流光动画
               status={running && !waitingSwitch ? 'active' : 'normal'}
               size="small"
-              format={
-                waitingSwitch
-                  ? () => t('factory.waitingForSwitch')
-                  : undefined
-              }
+              format={waitingSwitch ? () => t('factory.waitingForSwitch') : undefined}
             />
             {waitingSwitch && (
               <Alert
@@ -429,7 +505,12 @@ const Gh3220FactoryTestTab: React.FC = () => {
           </Space>
         </Card>
 
-        <FactoryResultPanel result={resultModel} ns="gh3220" supportsUid={false} />
+        <FactoryResultPanel
+          result={resultModel}
+          ns="gh3220"
+          supportsUid={result?.computeMode === 'mcu'}
+          uidFormat={result?.computeMode === 'mcu' ? 'gh3220-mcu-words' : 'bytes'}
+        />
       </Space>
     </div>
   );

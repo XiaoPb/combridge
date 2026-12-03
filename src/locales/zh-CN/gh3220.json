@@ -493,7 +493,14 @@
     },
     "waitingForSwitch": "等待切换测试环境",
     "busy": "已有一轮产测在执行，请等待其结束或先中止",
-    "chipsReserved": "不适用（本机型不读取 UID）"
+    "chipsReserved": "不适用（本机型不读取 UID）",
+    "modeMcu": "固件计算（mcu）",
+    "modeApp": "宿主计算（app）",
+    "mcuNeedsNoDir": "不需要（固件按内置寄存器表执行，不读 ini）",
+    "mcuHint": "mcu 模式使用固件内置配置并读取固件计算结果，无需选择测试配置目录。",
+    "modeHint": "计算模式由所选 YAML 的 compute_mode 决定。要更改模式，请编辑 YAML 或选择另一份配置。",
+    "pickConfigFirst": "请先选择卡控配置（YAML）",
+    "pickDirFirst": "app 模式还需要选择「测试配置目录」（内含四份 ini）；mcu 模式不需要"
   },
   "switchChip": "切换芯片",
   "tabsLabel": "设备页签"

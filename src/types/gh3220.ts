@@ -219,6 +219,8 @@ export interface Gh3220ValidateReport {
   /** 每个测项匹配到的配置文件 */
   resolvedFiles: string[];
   errors: string[];
+  /** 配置里的计算模式；`mcu` 时不需要「测试配置目录」 */
+  computeMode?: FactoryComputeMode;
 }
 export interface Gh3220CommandCodeDto {
   key: string;

@@ -18,7 +18,7 @@ export interface FactoryResultModel {
   errorCode?: string;
   computeMode?: 'mcu' | 'app';
   chipInitStatus?: number;
-  /** GH3220 恒为空（预留），GH3036 为 eFuse UID */
+  /** 原始 UID 字节；具体字段布局由调用方显式指定。 */
   uuid?: number[];
   deviceInfo?: string;
   /** 四个测量测项的通道数据 */
@@ -52,15 +52,27 @@ function formatMeasurement(m: ChannelMeasurement): string {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
 }
 
+/** GH3220 MCU UID 的前三个大端 u16 字段；原始字节同时保留供核对。 */
+function uuidToWords(uuid: number[] | undefined): { productH: number; productL: number; chipId: number } | null {
+  if (!uuid || uuid.length < 6 || !uuid.every(isByte)) return null;
+  return {
+    productH: (uuid[0] << 8) | uuid[1],
+    productL: (uuid[2] << 8) | uuid[3],
+    chipId: (uuid[4] << 8) | uuid[5],
+  };
+}
+
+function hex4(v: number): string {
+  return v.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function isByte(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= 255;
+}
+
 function uuidToHex(uuid: number[] | undefined): string | null {
-  if (!uuid || uuid.length === 0) return null;
-  return uuid
-    .map((b) => {
-      // 防御非法字节：负数/超范围会让 toString(16) 产出 "-1"/"12c" 这种非法 hex
-      const safe = Number.isInteger(b) && b >= 0 && b <= 255 ? b : 0;
-      return safe.toString(16).toUpperCase().padStart(2, '0');
-    })
-    .join('');
+  if (!uuid?.length || !uuid.every(isByte)) return null;
+  return uuid.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('');
 }
 
 /**
@@ -72,14 +84,10 @@ function uuidToHex(uuid: number[] | undefined): string | null {
 export const FactoryResultPanel: React.FC<{
   result: FactoryResultModel | null;
   ns: string;
-  /**
-   * 芯片是否支持读 UID。
-   *
-   * 当前唯一调用方 GH3220 传 `false`（本机型不读 UID），`true` 分支留给将来
-   * 接入 UID 的芯片 —— GH3036 有自己的结果卡，尚未迁到本面板。
-   */
+  /** 当前结果对应的芯片/模式是否支持读取 UID。 */
   supportsUid: boolean;
-}> = ({ result, ns, supportsUid }) => {
+  uidFormat: 'bytes' | 'gh3220-mcu-words';
+}> = ({ result, ns, supportsUid, uidFormat }) => {
   const { t: tRoot } = useTranslation();
   const t = (key: string, options?: Record<string, unknown>) =>
     tRoot(key, { ns, defaultValue: key, ...options });
@@ -108,6 +116,7 @@ export const FactoryResultPanel: React.FC<{
 
   const pass = result.overallResult?.toUpperCase() === 'PASS';
   const uuid = uuidToHex(result.uuid);
+  const uuidWords = uidFormat === 'gh3220-mcu-words' ? uuidToWords(result.uuid) : null;
   // 未知步骤（后端将来新增）排到最后，而不是 indexOf 返回 -1 时排到最前
   const stepRank = (step: string) => {
     const index = STEP_ORDER.indexOf(step as (typeof STEP_ORDER)[number]);
@@ -140,12 +149,19 @@ export const FactoryResultPanel: React.FC<{
           {result.chipInitStatus ?? '--'}
         </Descriptions.Item>
         <Descriptions.Item label="CHIP UID" span={2}>
-          {uuid ? (
+          {uuidWords ? (
+            <Space size={12} wrap>
+              <Text code>productH=0x{hex4(uuidWords.productH)}</Text>
+              <Text code>productL=0x{hex4(uuidWords.productL)}</Text>
+              <Text code>chipId=0x{hex4(uuidWords.chipId)}</Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                raw: {uuid}
+              </Text>
+            </Space>
+          ) : uuid ? (
             <Text code>{uuid}</Text>
           ) : (
-            <Text type="secondary">
-              {supportsUid ? '--' : t('factory.chipsReserved')}
-            </Text>
+            <Text type="secondary">{supportsUid ? '--' : t('factory.chipsReserved')}</Text>
           )}
         </Descriptions.Item>
         {result.errorCode && (

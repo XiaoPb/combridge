@@ -8,25 +8,33 @@
 //!      → EnvironmentSwitch(等待人工确认) → Lplctr → Cleanup → Completed
 //! ```
 //!
-//! 每个测量步骤：
+//! `app` 模式的每个测量步骤：
 //!
 //! ```text
 //! 1. 从 config_dir 找到该测项的 ini（factory::ini_dir）
 //! 2. 解析 ini → [*register-table] 寄存器列表
-//! 3. 通过「寄存器列表下发」写进芯片（当前走 0xA1 LOAD_REG_LIST，见 E1 占位）
+//! 3. 通过 0xA1 LOAD_REG_LIST 下发寄存器列表
 //! 4. WORK_MODE → START
-//! 5. 窗口采集（宿主侧统计，mcu 模式暂不支持）
+//! 5. 窗口采集并在宿主侧统计
 //! 6. STOP
 //! 7. 判定并填进结果
 //! ```
 //!
-//! ## 占位项（按用户决策 E1/E2 明确标注，不伪造数据）
+//! ## 两种计算模式
+//!
+//! | `compute_mode` | 芯片配置来源 | 数值来源 | 需要 ini |
+//! |---|---|---|---|
+//! | `app`（缺省） | 宿主解析 ini → `0xA1` 下发 | 宿主从 `0x0B` 原始帧统计 | 是 |
+//! | `mcu` | 固件按索引选内置寄存器表（2..5） | 固件算好，`0x81` 直接取 | 否 |
+//!
+//! `mcu` 模式下 `CHIP_INIT` / `CHIP_UID` 也走固件（`0x80 item 0/1`），
+//! 因此能拿到真实 UID；`app` 模式下 GH3220 没有 UID 读取手段，值为空且不判失败。
+//!
+//! ## 已知限制
 //!
 //! | 项 | 现状 |
 //! |---|---|
-//! | 测试模式命令（GH3036 的 `FS/FG` 等价物） | 用「重新下发该测试的 ini」替代；`FS/FG` 未实现 |
-//! | `mcu` 计算模式 | 明确返回 `Unsupported`，`compute_mode` 记为 `app` |
-//! | CHIP UID | 结果里为空，不参与 PASS/FAIL |
+//! | 测试模式命令（GH3036 的 `FS/FG` 等价物） | `app` 模式用「重新下发该测试的 ini」替代；`FS/FG` 未实现 |
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -46,8 +54,10 @@ use crate::factory::threshold::{
 use crate::gh3036::factory_compute::CollectedFrames;
 use crate::gh3036::threshold_config::{FactoryThresholdConfig, FailAction, TestItemConfig};
 
+use gh_uprotocol::mpt;
+
 use super::manager::Gh3220Manager;
-use super::mpt::MptSession;
+use super::mpt::{MptResult, MptSession};
 use super::types::function_name;
 
 /// 4 个测量测项（与 GH3036 同名）
@@ -60,7 +70,9 @@ const DEFAULT_WINDOW_MS: u64 = 10_000;
 const CHIP_INIT_STATUS_OK: u16 = 1;
 
 /// 一轮产测的状态（与 GH3036 同名）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Gh3220FactoryStatus {
     #[default]
@@ -109,7 +121,7 @@ impl Drop for RunGuard<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct Gh3220FactoryResult {
     pub chip_init_status: u16,
-    /// GH3220 暂无 UID 读取手段（E4）：恒为空，不参与 PASS/FAIL
+    /// MCU 模式由固件读取 UID；app 模式没有读取路径时为空。
     pub uuid: Vec<u8>,
     pub compute_mode: FactoryComputeMode,
     pub base_noise: Vec<ChannelMeasurement>,
@@ -197,6 +209,11 @@ pub struct Gh3220ValidateReport {
     /// 每个测项匹配到的配置文件
     pub resolved_files: Vec<String>,
     pub errors: Vec<String>,
+    /// 配置里的计算模式（`app` / `mcu`）
+    ///
+    /// 前端据此决定是否还需要「测试配置目录」：`mcu` 走固件内置寄存器表，不需要 ini。
+    #[serde(default)]
+    pub compute_mode: FactoryComputeMode,
 }
 
 /// 运行态
@@ -223,6 +240,8 @@ pub struct Gh3220FactoryDriver {
     /// 停止请求，两轮各自 `set_factory_frame_sink` 又会互相摘掉对方的采集器，
     /// 最终结果不可预测且无人察觉。
     running: AtomicBool,
+    /// `mcu` 模式：本轮是否已进入产测模式（进入后由 Cleanup 退出）
+    mpt_entered: AtomicBool,
 }
 
 impl Gh3220FactoryDriver {
@@ -234,6 +253,7 @@ impl Gh3220FactoryDriver {
             cancel: AtomicBool::new(false),
             env_confirmed: AtomicU8::new(1),
             running: AtomicBool::new(false),
+            mpt_entered: AtomicBool::new(false),
         }
     }
 
@@ -253,7 +273,10 @@ impl Gh3220FactoryDriver {
     }
 
     pub fn result(&self) -> Option<Gh3220FactoryResult> {
-        self.result.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 请求中止
@@ -291,6 +314,7 @@ impl Gh3220FactoryDriver {
         report.project = Some(config.project.clone());
         report.total_tests = FACTORY_TEST_ITEMS.len();
         report.enabled_tests = enabled_tests(&config).len();
+        report.compute_mode = config.compute_mode();
 
         // 芯片标识必须对得上，避免误用别的芯片的卡控配置
         if let Some(chip) = &config.chip {
@@ -303,6 +327,15 @@ impl Gh3220FactoryDriver {
 
         if let Err(e) = config.validate() {
             report.errors.push(e);
+        }
+
+        // mcu 模式不读 ini：寄存器表由固件按索引选择，测项与通道数也由固件决定，
+        // 因此「测试配置目录」与其中的四份 ini 都不是前置条件。
+        if config.compute_mode() == FactoryComputeMode::Mcu {
+            report.resolved_files.push(
+                "compute_mode=mcu：由固件按内置寄存器表（索引 2..5）执行，无需 ini".to_string(),
+            );
+            return report;
         }
 
         if let Some(dir) = config_dir {
@@ -322,7 +355,9 @@ impl Gh3220FactoryDriver {
                 }
             }
             if report.resolved_files.is_empty() && report.errors.is_empty() {
-                report.errors.push("没有任何需要配置文件的测项被启用".to_string());
+                report
+                    .errors
+                    .push("没有任何需要配置文件的测项被启用".to_string());
             }
         } else {
             report
@@ -364,20 +399,36 @@ impl Gh3220FactoryDriver {
         self.cancel.store(false, Ordering::SeqCst);
         self.env_confirmed.store(1, Ordering::SeqCst);
 
+        // 整轮固定到同一连接，断连后不能借用重连的新会话继续测项或清理。
+        let session = MptSession::new(&self.manager);
+        self.mpt_entered.store(false, Ordering::SeqCst);
+
+        *self.result.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let mut result = Gh3220FactoryResult {
             project_name: config.project.clone(),
             timestamp: now_ms(),
+            compute_mode: config.compute_mode(),
             ..Gh3220FactoryResult::default()
         };
 
         // 占位项显式记录，避免被误当成已实现
-        result
-            .notes
-            .push("测试模式命令（GH3036 的 FS/FG 等价物）未实现：以重新下发该测试的 ini 替代".to_string());
-        result
-            .notes
-            .push("mcu 计算模式未实现：当前固定使用 app（宿主侧统计）".to_string());
-        result.notes.push("CHIP UID 暂不支持读取（E4）：uuid 列为空且不参与判定".to_string());
+        if config.compute_mode() == FactoryComputeMode::Mcu {
+            result.notes.push(
+                "compute_mode=mcu：数值由固件 MPT 计算，寄存器表与通道数以固件为准，不使用 ini"
+                    .to_string(),
+            );
+            result
+                .notes
+                .push("CHIP UID 由固件读取（MPT item 1），全 0 时重试一次".to_string());
+        } else {
+            result.notes.push(
+                "测试模式命令（GH3036 的 FS/FG 等价物）未实现：以重新下发该测试的 ini 替代"
+                    .to_string(),
+            );
+            result
+                .notes
+                .push("CHIP UID 暂不支持读取（E4）：uuid 列为空且不参与判定".to_string());
+        }
 
         let enabled = enabled_tests(&config);
         let steps = plan_steps(|test| enabled.iter().any(|t| t == test));
@@ -395,7 +446,9 @@ impl Gh3220FactoryDriver {
                 &format!("执行 {:?}", step),
             );
 
-            let outcome = self.run_step(*step, &config, &config_dir, &mut result).await;
+            let outcome = self
+                .run_step(*step, &config, &config_dir, &mut result, &session)
+                .await;
             let step_result = match outcome {
                 Ok(step_result) => step_result,
                 Err(e) => {
@@ -420,7 +473,7 @@ impl Gh3220FactoryDriver {
                         progress,
                         if cancelled { "已中止" } else { &e },
                     );
-                    return self.finish(result);
+                    return self.finish(result, &session).await;
                 }
             };
 
@@ -438,7 +491,7 @@ impl Gh3220FactoryDriver {
                         progress,
                         "已中止",
                     );
-                    return self.finish(result);
+                    return self.finish(result, &session).await;
                 }
 
                 // 与 GH3036 一致：尊重 global.fail_action，continue 时记录后继续跑
@@ -464,7 +517,7 @@ impl Gh3220FactoryDriver {
                     progress,
                     "测项失败，按 fail_action=stop 中止",
                 );
-                return self.finish(result);
+                return self.finish(result, &session).await;
             }
         }
 
@@ -489,14 +542,28 @@ impl Gh3220FactoryDriver {
             &format!("产测结束: {}", result.overall_result),
         );
 
-        self.finish(result)
+        self.finish(result, &session).await
     }
 
     /// 收尾：写结果 CSV 并落库
     ///
     /// **写盘失败必须判 FAIL**：产线场景里「测出来 PASS 但没落盘」意味着这条记录
     /// 永久丢失，无法追溯、无法抽检。系统若仍报 PASS，下游会以为有这条记录。
-    fn finish(&self, mut result: Gh3220FactoryResult) -> Gh3220FactoryResult {
+    async fn finish(
+        &self,
+        mut result: Gh3220FactoryResult,
+        session: &MptSession<'_>,
+    ) -> Gh3220FactoryResult {
+        // 在释放单飞标志之前完成有界补救发送，避免旧轮次延迟退出打断新轮次。
+        if self.mpt_entered.swap(false, Ordering::SeqCst) {
+            tracing::warn!("[gh3220 factory] 退出尚未确认，补救发送退出产测");
+            let message = match session.exit_unconfirmed().await {
+                Ok(()) => "已补发退出，但设备恢复尚未确认；请断开重连后再测试".to_string(),
+                Err(e) => format!("退出补救发送失败，设备恢复尚未确认: {e}"),
+            };
+            result.notes.push(message);
+        }
+
         match write_result_csv(&result) {
             Ok(path) => result.csv_path = Some(path.to_string_lossy().to_string()),
             Err(e) => {
@@ -523,19 +590,31 @@ impl Gh3220FactoryDriver {
         config: &FactoryThresholdConfig,
         config_dir: &Path,
         result: &mut Gh3220FactoryResult,
+        session: &MptSession<'_>,
     ) -> Result<Gh3220StepResult, String> {
         if step.is_waiting_point() {
             return self.run_environment_switch().await;
         }
+
+        let mcu = config.compute_mode() == FactoryComputeMode::Mcu;
+        if mcu && matches!(step, FactoryStep::ChipInit) {
+            self.mpt_enter(session).await?;
+        }
+
         match step {
             FactoryStep::Prepare => Ok(Gh3220StepResult {
                 step: step.as_str().to_string(),
                 success: true,
-                message: "准备完成".to_string(),
+                message: if mcu {
+                    // 产测模式在第一个测项 CHIP_INIT 前进入。
+                    "准备完成（mcu：即将进入固件产测模式）".to_string()
+                } else {
+                    "准备完成".to_string()
+                },
                 data: Vec::new(),
                 timestamp: now_ms(),
             }),
-            FactoryStep::Cleanup => self.run_cleanup().await,
+            FactoryStep::Cleanup => self.run_cleanup(mcu, session).await,
             FactoryStep::Completed => Ok(Gh3220StepResult {
                 step: step.as_str().to_string(),
                 success: true,
@@ -543,28 +622,73 @@ impl Gh3220FactoryDriver {
                 data: Vec::new(),
                 timestamp: now_ms(),
             }),
-            FactoryStep::ChipInit => self.run_chip_init(result).await,
-            FactoryStep::Uuid => self.run_chip_uid(result).await,
+            FactoryStep::ChipInit => {
+                if mcu {
+                    self.run_chip_init_mcu(session, result).await
+                } else {
+                    self.run_chip_init(result).await
+                }
+            }
+            FactoryStep::Uuid => {
+                if mcu {
+                    self.run_chip_uid_mcu(session, result).await
+                } else {
+                    self.run_chip_uid(result).await
+                }
+            }
             other => {
                 let Some(test_name) = other.test_name() else {
                     return Err(format!("未知步骤 {other:?}"));
                 };
-                self.run_measurement(test_name, config, config_dir, result)
+                self.run_measurement(test_name, config, config_dir, result, session)
                     .await
             }
         }
     }
 
-    /// `cleanup`：确保芯片退出采样并复位
-    ///
-    /// GH3220 真机 STOP 后通常需要复位才能再次 START（见 `run_measurement` 的注释）。
-    /// 一轮产测结束时若不复位，下一轮第一个测项的 START 可能被设备拒绝，
-    /// 用户看到的是「第一项就失败」这种难以归因的现象。
-    ///
-    /// 失败只记 notes 不判失败：清理是尽力而为，此时结果已经产生，
-    /// 把整轮判 FAIL 反而掩盖了真实测项的结论。
-    async fn run_cleanup(&self) -> Result<Gh3220StepResult, String> {
+    /// 进入产测模式；在发送前记下清理责任，因为失败/取消可能发生在设备已进入之后。
+    async fn mpt_enter(&self, session: &MptSession<'_>) -> Result<(), String> {
+        if self.mpt_entered.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.mpt_entered.store(true, Ordering::SeqCst);
+        session
+            .enter()
+            .await
+            .map_err(|e| format!("进入固件产测模式失败: {e}"))
+    }
+
+    async fn run_cleanup(
+        &self,
+        mcu: bool,
+        session: &MptSession<'_>,
+    ) -> Result<Gh3220StepResult, String> {
         let mut notes: Vec<String> = Vec::new();
+
+        if mcu {
+            // 产测模式下固件自己拥有采样与寄存器表，宿主不应再发 STOP/复位：
+            // 退出产测模式就会 `factory_deinit()` + 恢复业务寄存器表 +
+            // `health_work_mode_update_event_send(MCU_ONLINE)`。
+            // 成功 ACK 确认恢复后才清除责任；失败让 finish 继续向本轮会话补发退出。
+            if self.mpt_entered.load(Ordering::SeqCst) {
+                session
+                    .exit()
+                    .await
+                    .map_err(|e| format!("退出产测模式失败（设备恢复尚未确认）: {e}"))?;
+                self.mpt_entered.store(false, Ordering::SeqCst);
+                notes.push("已退出产测模式，业务配置已恢复".to_string());
+            } else {
+                notes.push("本轮未进入产测模式，无需退出".to_string());
+            }
+
+            return Ok(Gh3220StepResult {
+                step: "cleanup".to_string(),
+                success: true,
+                message: notes.join("；"),
+                data: Vec::new(),
+                timestamp: now_ms(),
+            });
+        }
 
         // 尽力 STOP（功能位未知时用覆盖位，多停一次无害）
         if let Err(e) = self.manager.stop(coverage_func_mask()).await {
@@ -627,6 +751,113 @@ impl Gh3220FactoryDriver {
         })
     }
 
+    /// `chip_init`（mcu）：走固件 `MPT item 0 CHIP_INIT`
+    ///
+    /// 与 app 模式的差别：app 模式用宿主侧 `GET_VER` + `CONN_STATUS` 推断；
+    /// mcu 模式的 1 是固件 `gh3220_framework_is_ready()`（SDK 初始化成功），
+    /// 这才是产线关心的「芯片真的起来了吗」。
+    async fn run_chip_init_mcu(
+        &self,
+        session: &MptSession<'_>,
+        result: &mut Gh3220FactoryResult,
+    ) -> Result<Gh3220StepResult, String> {
+        let mpt = session
+            .run_and_collect(mpt::item::CHIP_INIT, &self.cancel)
+            .await
+            .map_err(|e| format!("固件产测 CHIP_INIT 失败: {e}"))?;
+
+        let status = mpt.values.first().copied().unwrap_or(0);
+        let ok = status == CHIP_INIT_STATUS_OK;
+        // 回填到结果模型：`evaluate_all` 与结果卡都读这个字段，
+        // 不填的话结果里永远显示默认 0（看起来像初始化失败）。
+        result.chip_init_status = status;
+
+        Ok(Gh3220StepResult {
+            step: "chip_init".to_string(),
+            success: ok,
+            message: if ok {
+                "固件 SDK 初始化成功（MPT item 0）".to_string()
+            } else {
+                format!("固件 SDK 初始化失败（MPT item 0 返回 {status}）")
+            },
+            data: vec![Some(status as f64)],
+            timestamp: now_ms(),
+        })
+    }
+
+    /// `chip_uid`（mcu）：走固件 `MPT item 1 CHIP_UID`
+    ///
+    /// 固件返回 16 个 u16，前三个字段是 product H、product L 和 chip id。
+    /// 全 0 时自动重试一次，仍为 0 则显式判失败。
+    async fn run_chip_uid_mcu(
+        &self,
+        session: &MptSession<'_>,
+        result: &mut Gh3220FactoryResult,
+    ) -> Result<Gh3220StepResult, String> {
+        let mut attempt = 0;
+        let mut last: Option<MptResult> = None;
+
+        const MAX_ATTEMPTS: u8 = 2;
+        while attempt < MAX_ATTEMPTS {
+            attempt += 1;
+            match session
+                .run_and_collect(mpt::item::CHIP_UID, &self.cancel)
+                .await
+            {
+                Ok(mpt_result) => {
+                    let valid = mpt_result.values.iter().any(|v| *v != 0);
+                    last = Some(mpt_result);
+                    if valid {
+                        break;
+                    }
+                    if attempt < MAX_ATTEMPTS {
+                        tracing::warn!(attempt, "[gh3220 factory] CHIP UID 读到全 0，重试一次");
+                    }
+                }
+                Err(e) => {
+                    if attempt >= MAX_ATTEMPTS {
+                        return Err(format!("固件产测 CHIP_UID 失败: {e}"));
+                    }
+                    tracing::warn!(error = %e, "[gh3220 factory] CHIP UID 失败，重试一次");
+                }
+            }
+        }
+
+        let Some(mpt_result) = last else {
+            return Err("固件产测 CHIP_UID 没有返回任何结果".to_string());
+        };
+
+        // 固件给的是 u16，宿主结果模型是 u8 列表：按产品字节流展开
+        // （每字 2 字节，高字节在前），既保留全部信息又不用改结果结构。
+        result.uuid = mpt_result
+            .values
+            .iter()
+            .flat_map(|v| [(v >> 8) as u8, (v & 0xFF) as u8])
+            .collect();
+
+        let valid = mpt_result.values.iter().any(|v| *v != 0);
+        let described = mpt_result
+            .values
+            .iter()
+            .take(3)
+            .map(|v| format!("0x{v:04X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        Ok(Gh3220StepResult {
+            step: "uuid".to_string(),
+            // 与 CHIP_INIT 不同的策略：UID 读不到要显式失败
+            success: valid,
+            message: if valid {
+                format!("product/chip: {described}（MPT item 1，第 {attempt} 次读到）")
+            } else {
+                format!("重试 {attempt} 次仍全 0：未取得有效芯片标识，请检查固件读取状态后重试")
+            },
+            data: mpt_result.values.iter().map(|v| Some(*v as f64)).collect(),
+            timestamp: now_ms(),
+        })
+    }
+
     /// `chip_uid`：GH3220 暂无读取手段（E4）—— 保留测项，值留空且不判失败
     async fn run_chip_uid(
         &self,
@@ -684,31 +915,32 @@ impl Gh3220FactoryDriver {
         })
     }
 
-    /// 测量步骤：下发 ini → WORK_MODE → START → 采集 → STOP → 计算
+    /// 测量步骤：`app` 下发 ini → WORK_MODE → START → 采集 → STOP → 计算；
+    /// `mcu` 直接逐项 `SET_ITEM` → 等待 → `GET_RESULT`。
     async fn run_measurement(
         &self,
         test_name: &str,
         config: &FactoryThresholdConfig,
         config_dir: &Path,
         result: &mut Gh3220FactoryResult,
+        session: &MptSession<'_>,
     ) -> Result<Gh3220StepResult, String> {
-        let item = test_item(config, test_name);
-
         let compute_mode = config.compute_mode();
         result.compute_mode = compute_mode;
 
         if compute_mode == FactoryComputeMode::Mcu {
             return self
-                .run_measurement_mcu(test_name, config, result)
+                .run_measurement_mcu(test_name, config, result, session)
                 .await;
         }
 
         // 1) 找到并解析该测项的 ini
-        let ini_path = resolve_test_config(config_dir, test_name)
-            .map_err(|e| format!("{test_name}: {e}"))?;
+        let ini_path =
+            resolve_test_config(config_dir, test_name).map_err(|e| format!("{test_name}: {e}"))?;
         let text = std::fs::read_to_string(&ini_path)
             .map_err(|e| format!("读取 {} 失败: {e}", ini_path.display()))?;
-        let ini = GhIniConfig::parse(&text).map_err(|e| format!("{} 解析失败: {e}", ini_path.display()))?;
+        let ini = GhIniConfig::parse(&text)
+            .map_err(|e| format!("{} 解析失败: {e}", ini_path.display()))?;
 
         let cross = ini.cross_check();
         if !cross.is_empty() {
@@ -721,9 +953,7 @@ impl Gh3220FactoryDriver {
             ));
         }
 
-        let regs = ini
-            .to_reg_list()
-            .map_err(|e| format!("{test_name}: {e}"))?;
+        let regs = ini.to_reg_list().map_err(|e| format!("{test_name}: {e}"))?;
 
         // 2) 下发寄存器列表（E1 占位：以重下发 ini 替代测试模式命令）
         self.manager
@@ -751,6 +981,7 @@ impl Gh3220FactoryDriver {
         }
 
         // 4) 采集（只收覆盖功能里的第一个，避免多功能的记录交错）
+        let item = test_item(config, test_name);
         let compute = item.and_then(|i| i.compute.as_ref());
         let window_ms = compute
             .and_then(|c| c.timeout_ms)
@@ -766,7 +997,9 @@ impl Gh3220FactoryDriver {
         // START/LOAD_REG_LIST，后续测项的数字全部不可信，而结果里却看不出异常。
         if let Err(e) = self.manager.stop(func_mask).await {
             tracing::error!(test = test_name, error = %e, "[gh3220 factory] STOP 失败");
-            return Err(format!("{test_name}: 停止采样失败（后续测项结果不可信）: {e}"));
+            return Err(format!(
+                "{test_name}: 停止采样失败（后续测项结果不可信）: {e}"
+            ));
         }
 
         // 6) 计算
@@ -782,10 +1015,7 @@ impl Gh3220FactoryDriver {
             *slot = measurements.clone();
         }
 
-        let measured = measurements
-            .iter()
-            .filter(|m| !m.is_missing())
-            .count();
+        let measured = measurements.iter().filter(|m| !m.is_missing()).count();
         let data: Vec<Option<f64>> = measurements
             .iter()
             .map(ChannelMeasurement::evaluation_value)
@@ -824,21 +1054,21 @@ impl Gh3220FactoryDriver {
         test_name: &str,
         config: &FactoryThresholdConfig,
         result: &mut Gh3220FactoryResult,
+        session: &MptSession<'_>,
     ) -> Result<Gh3220StepResult, String> {
         let Some(item) = gh_uprotocol::mpt::item_for_name(test_name) else {
             return Err(format!("{test_name}: 固件没有对应的产测项"));
         };
 
-        let session = MptSession::new(&self.manager);
         let mpt = session
-            .run_and_collect(item)
+            .run_and_collect(item, &self.cancel)
             .await
             .map_err(|e| format!("{test_name}: {e}"))?;
 
         // 固件通道数与卡控配置不一致时记一条提示（不报错：固件为准）
         let configured = test_item(config, test_name).and_then(|i| i.channels);
         if let Some(expected) = configured {
-            if expected as usize != mpt.values.len() {
+            if expected != mpt.values.len() {
                 result.notes.push(format!(
                     "{test_name}: 固件返回 {} 个通道，卡控配置写的是 {expected}（以固件为准）",
                     mpt.values.len()
@@ -918,13 +1148,7 @@ impl Gh3220FactoryDriver {
         }
     }
 
-    fn set_state(
-        &self,
-        status: Gh3220FactoryStatus,
-        step: &str,
-        progress: f32,
-        message: &str,
-    ) {
+    fn set_state(&self, status: Gh3220FactoryStatus, step: &str, progress: f32, message: &str) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.status = status;
         state.current_step = step.to_string();
@@ -1018,7 +1242,8 @@ fn error_code_for(step: FactoryStep) -> &'static str {
 
 /// 全部测项跑完后统一判定（与 GH3036 的阈值语义一致）
 fn evaluate_all(config: &FactoryThresholdConfig, result: &mut Gh3220FactoryResult) {
-    let mut all_pass = result.chip_init_status == CHIP_INIT_STATUS_OK;
+    let mut all_pass = result.chip_init_status == CHIP_INIT_STATUS_OK
+        && result.steps.iter().all(|step| step.success);
 
     for test in MEASUREMENT_ITEMS {
         let Some(item) = test_item(config, test) else {
@@ -1076,8 +1301,9 @@ pub fn evaluate_measurements(
         if !pass {
             failed.push(index);
         }
-        evaluation.channel_results.push(
-            crate::factory::threshold::ChannelEvaluationResult {
+        evaluation
+            .channel_results
+            .push(crate::factory::threshold::ChannelEvaluationResult {
                 channel_index: index,
                 value: *value,
                 pass,
@@ -1090,8 +1316,7 @@ pub fn evaluate_measurements(
                 threshold_value: threshold.and_then(|t| t.value),
                 threshold_range: threshold.and_then(|t| t.range),
                 description: threshold.and_then(|t| t.description.clone()),
-            },
-        );
+            });
     }
 
     evaluation.pass = all_pass;
@@ -1105,8 +1330,11 @@ pub fn evaluate_measurements(
 /// 结果 CSV 路径：`<CSV 根>/factory/factory_gh3220_<project>_<YYYY-MM-DD>.csv`
 pub fn result_csv_path(root: &Path, project: &str) -> PathBuf {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    root.join("factory")
-        .join(format!("factory_gh3220_{}_{}.csv", sanitize(project), today))
+    root.join("factory").join(format!(
+        "factory_gh3220_{}_{}.csv",
+        sanitize(project),
+        today
+    ))
 }
 
 fn sanitize(name: &str) -> String {
@@ -1134,10 +1362,7 @@ pub fn write_result_csv(result: &Gh3220FactoryResult) -> std::io::Result<PathBuf
 }
 
 /// 指定根目录写结果 CSV（测试用，同时便于将来支持自定义输出目录）
-pub fn write_result_csv_to(
-    root: &Path,
-    result: &Gh3220FactoryResult,
-) -> std::io::Result<PathBuf> {
+pub fn write_result_csv_to(root: &Path, result: &Gh3220FactoryResult) -> std::io::Result<PathBuf> {
     let path = result_csv_path(root, &result.project_name);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -1173,6 +1398,10 @@ fn now_ms() -> u64 {
 }
 
 #[cfg(test)]
+#[path = "factory_tests.rs"]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1203,8 +1432,10 @@ mod tests {
     fn mcu_values_map_to_channel_measurements() {
         // 文档实测参考值：base_noise 4 通道
         let values = [40u16, 35, 37, 43];
-        let measurements: Vec<ChannelMeasurement> =
-            values.iter().map(|v| ChannelMeasurement::from_device(*v)).collect();
+        let measurements: Vec<ChannelMeasurement> = values
+            .iter()
+            .map(|v| ChannelMeasurement::from_device(*v))
+            .collect();
 
         assert_eq!(measurements.len(), 4, "应与固件返回的通道数一致");
         assert_eq!(measurements[0].device_value, Some(40));
@@ -1226,7 +1457,11 @@ mod tests {
             ));
         }
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("以固件为准"), "应说明以固件为准: {}", notes[0]);
+        assert!(
+            notes[0].contains("以固件为准"),
+            "应说明以固件为准: {}",
+            notes[0]
+        );
     }
 
     fn yaml() -> &'static str {
@@ -1352,7 +1587,12 @@ tests:
             description: None,
         };
         let mut evaluation = TestEvaluationResult::new("base_noise");
-        evaluate_measurements(&mut evaluation, &[Some(50.0), Some(150.0)], Some(&global), None);
+        evaluate_measurements(
+            &mut evaluation,
+            &[Some(50.0), Some(150.0)],
+            Some(&global),
+            None,
+        );
         assert!(!evaluation.pass);
         assert!(evaluation.channel_results[0].pass);
         assert!(!evaluation.channel_results[1].pass);

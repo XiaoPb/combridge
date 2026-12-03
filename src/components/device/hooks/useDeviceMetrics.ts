@@ -104,4 +104,3 @@ export function useDeviceMetrics(profile: ChipProfile): DeviceMetricsResult {
 
   return { readings, carriers, storeLookup, openedFunctions };
 }
-

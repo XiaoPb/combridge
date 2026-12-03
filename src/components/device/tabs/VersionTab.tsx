@@ -19,4 +19,3 @@ const VersionTab: React.FC = () => {
 };
 
 export default VersionTab;
-

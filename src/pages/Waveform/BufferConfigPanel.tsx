@@ -116,4 +116,3 @@ const BufferConfigPanel: React.FC = () => {
 };
 
 export default BufferConfigPanel;
-

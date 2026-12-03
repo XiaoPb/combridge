@@ -168,4 +168,3 @@ export const GH3036_PROFILE: ChipProfile = {
   },
   deviceNameHints: ['GH3036', 'GH3X2X'],
 };
-

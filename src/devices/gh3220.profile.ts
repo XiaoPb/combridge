@@ -124,4 +124,3 @@ export const GH3220_PROFILE: ChipProfile = {
     unsubscribe: () => useGh3220Store.getState().unsubscribeEvents(),
   },
 };
-

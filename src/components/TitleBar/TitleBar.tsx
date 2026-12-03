@@ -191,5 +191,3 @@ const TitleBar: React.FC = () => {
 };
 
 export default TitleBar;
-
-

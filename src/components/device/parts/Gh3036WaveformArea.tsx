@@ -421,4 +421,3 @@ const Gh3036WaveformArea: React.FC<{
 };
 
 export default Gh3036WaveformArea;
-

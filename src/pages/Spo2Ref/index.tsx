@@ -158,5 +158,3 @@ const Spo2RefPage: React.FC = () => {
 };
 
 export default Spo2RefPage;
-
-

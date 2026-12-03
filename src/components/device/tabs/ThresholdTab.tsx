@@ -26,4 +26,3 @@ const ThresholdTab: React.FC = () => {
 };
 
 export default ThresholdTab;
-

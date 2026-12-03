@@ -65,4 +65,3 @@ const ConfigTab: React.FC = () => {
 };
 
 export default ConfigTab;
-

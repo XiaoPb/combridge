@@ -104,6 +104,3 @@ const DeviceTitleTabs: React.FC = () => {
 };
 
 export default DeviceTitleTabs;
-
-
-

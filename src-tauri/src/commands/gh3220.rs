@@ -287,11 +287,12 @@ pub async fn gh3220_read_version(
     ver_type: u8,
     manager: State<'_, Gh3220ManagerRef>,
 ) -> Result<String, ErrorResponse> {
-    manager.inner().read_version(ver_type).await.map_err(|e| {
-        crate::error::ComBridgeError::protocol(e.to_string()).to_error_response()
-    })
+    manager
+        .inner()
+        .read_version(ver_type)
+        .await
+        .map_err(|e| crate::error::ComBridgeError::protocol(e.to_string()).to_error_response())
 }
-
 
 // ---------------------------------------------------------------------------
 // 产测（S5：配置与结果格式对齐 GH3036）
@@ -339,10 +340,14 @@ pub async fn gh3220_parse_ini(path: String) -> Result<Gh3220ValidateReport, Erro
             .map(|t| format!("[{}] {} 条", t.name, t.regs.len()))
             .collect(),
         errors: ini.cross_check(),
+        compute_mode: crate::factory::measurement::FactoryComputeMode::App,
     })
 }
 
 /// 启动一轮产测（异步阻塞在命令内，前端通过 status 轮询进度）
+///
+/// `config_dir` 是测试配置目录（内含四份 ini）。`compute_mode=mcu` 时不需要，
+/// 前端传空串即可；`app` 模式必填。
 #[tauri::command]
 pub async fn gh3220_factory_test_start(
     config_path: String,
@@ -355,11 +360,16 @@ pub async fn gh3220_factory_test_start(
     let config = crate::gh3036::threshold_config::FactoryThresholdConfig::from_yaml(&text)
         .map_err(|e| crate::error::ComBridgeError::config(e).to_error_response())?;
 
-    // 前置校验：结构 + 配置文件能否找到
-    let report = Gh3220FactoryDriver::validate(
-        std::path::Path::new(&config_path),
-        Some(std::path::Path::new(&config_dir)),
-    );
+    // 前置校验：结构 + 配置文件能否找到。
+    // 空目录按「未指定」处理：mcu 模式不读 ini，validate 里不会因此报错。
+    let config_dir = if config_dir.trim().is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(&config_dir))
+    };
+
+    let report =
+        Gh3220FactoryDriver::validate(std::path::Path::new(&config_path), config_dir.as_deref());
     if !report.errors.is_empty() {
         return Err(crate::error::ComBridgeError::config(format!(
             "产测配置校验失败: {}",
@@ -368,7 +378,10 @@ pub async fn gh3220_factory_test_start(
         .to_error_response());
     }
 
-    Ok(factory.inner().run(config, PathBuf::from(config_dir)).await)
+    Ok(factory
+        .inner()
+        .run(config, config_dir.unwrap_or_default())
+        .await)
 }
 
 /// 请求中止当前产测（在下一次采集轮询时生效）

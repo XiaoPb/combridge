@@ -603,11 +603,13 @@ impl Gh3220Manager {
         self.session()?.send(&frame).await
     }
 
-    /// 单向发送：只发不等待响应
-    ///
-    /// 用于固件**不回包**的命令。最典型的是 MPT 的 `WORK_MODE`(0x10)：
-    /// 固件 `gh3220_protocol_user.c` 的该分支直接 `return true` 不回复，
-    /// 用 `request` 会每次都白等一个命令超时。
+    /// 固定本轮产测所属的连接；重连后旧轮次仍只访问旧会话。
+    pub(super) fn mpt_session(&self) -> Result<Arc<Session>, Gh3220Error> {
+        self.session()
+    }
+
+    /// 单向发送：只发不等待响应，供无需确认的原始命令使用。
+    /// MPT WORK_MODE 必须使用请求/响应语义校验生命周期 ACK。
     pub async fn send_only(&self, cmd: u8, payload: Vec<u8>) -> Result<(), Gh3220Error> {
         let frame = Frame::new(cmd, payload);
         self.session()?.send(&frame).await
@@ -647,6 +649,21 @@ impl Gh3220Manager {
         Ok(resp.payload)
     }
 
+    /// MPT 命令（自定义超时）
+    ///
+    /// `SET_ITEM` 在 app_thread 完成配置/启动后确认；STOP 与 WORK_MODE
+    /// 也等待各自生命周期完成，因此调用方可按操作选择期限。
+    pub async fn mpt_request_with_timeout(
+        &self,
+        cmd: u8,
+        payload: Vec<u8>,
+        timeout: std::time::Duration,
+    ) -> Result<Vec<u8>, Gh3220Error> {
+        let session = self.session()?;
+        let resp = session.request_with_timeout(cmd, payload, timeout).await?;
+        Ok(resp.payload)
+    }
+
     /// 单读某一类版本（计划 G2-S2）。
     ///
     /// 版本页的「单项刷新」用它，避免为了读一项而重复 `device_info()` 的
@@ -658,7 +675,8 @@ impl Gh3220Manager {
         Ok(text)
     }
 
-    pub async fn device_info(&self) -> Result<Gh3220DeviceInfo, Gh3220Error> {        let session = self.session()?;
+    pub async fn device_info(&self) -> Result<Gh3220DeviceInfo, Gh3220Error> {
+        let session = self.session()?;
 
         let mut versions = [String::new(), String::new(), String::new(), String::new()];
         for (idx, ty) in [
@@ -745,7 +763,12 @@ impl Gh3220Manager {
             .unwrap_or_else(|| self.csv_config().enabled);
 
         self.reset_waveform_buffers();
-        self.enter_capture(config.func_mask, config.channels_override, Some(csv_enabled), config.auto_stop);
+        self.enter_capture(
+            config.func_mask,
+            config.channels_override,
+            Some(csv_enabled),
+            config.auto_stop,
+        );
         self.publish_status();
         Ok(())
     }
@@ -1257,14 +1280,24 @@ mod tests {
         assert_eq!(normalize_idle_close(99_999), MAX_CSV_IDLE_CLOSE_SECS);
     }
 
+    /// 跨平台已经"干净"的路径：Windows 盘符路径只在 Windows 上原样保留，
+    /// Linux/macOS 上 `D:/x` 就是相对路径，会被补成绝对路径（这是预期行为）。
+    fn clean_output_dir() -> String {
+        if cfg!(windows) {
+            "D:/ComBridge/data".to_string()
+        } else {
+            "/tmp/combridge/data".to_string()
+        }
+    }
+
     /// 计划 G1-S3：空白目录必须被拒绝，不能静默回落到 `<exe>/data`
     #[test]
     fn empty_output_dir_is_rejected() {
         assert!(normalize_output_dir("").is_err());
         assert!(normalize_output_dir("   ").is_err());
         assert_eq!(
-            normalize_output_dir("D:/ComBridge/data").unwrap(),
-            "D:/ComBridge/data"
+            normalize_output_dir(&clean_output_dir()).unwrap(),
+            clean_output_dir()
         );
     }
 
@@ -1273,12 +1306,12 @@ mod tests {
         let mgr = test_manager();
         let valid = Gh3220CsvConfig {
             enabled: true,
-            output_dir: "D:/ComBridge/data".to_string(),
+            output_dir: clean_output_dir().to_string(),
             idle_close_secs: 10,
             info_row: true,
         };
         mgr.set_csv_config(valid.clone()).unwrap();
-        assert_eq!(mgr.csv_config().output_dir, "D:/ComBridge/data");
+        assert_eq!(mgr.csv_config().output_dir, clean_output_dir());
 
         let invalid = Gh3220CsvConfig {
             output_dir: "  ".to_string(),
@@ -1287,7 +1320,7 @@ mod tests {
         assert!(mgr.set_csv_config(invalid).is_err());
         assert_eq!(
             mgr.csv_config().output_dir,
-            "D:/ComBridge/data",
+            clean_output_dir(),
             "非法目录不能覆盖旧配置"
         );
     }

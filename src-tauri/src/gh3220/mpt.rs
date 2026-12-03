@@ -1,59 +1,33 @@
-//! GH3220 产测（MPT）会话封装。
+//! GH3220 固件产测会话。每项由成功的 SET_ITEM ACK 开始，固件同时清除旧结果；
+//! 随后等待状态空闲，再读取匹配测项且数量完整的结果。
 //!
-//! 固件内置 6 项产测，**一次触发跑一项**，只上报数值不做判定（判定在 ComBridge）。
-//! 与 `app` 模式（宿主从 `0x0B` 帧自己统计）是两条独立路径。
-//!
-//! 固件侧依据：`app_cardiff_a/docs/MPT_FACTORY_TEST.md` 与 `src/gh3220_mpt.h`。
-//!
-//! ## 会话时序
-//!
-//! ```text
-//! WORK_MODE 0x07  进产测（固件不回包，发射后不管）
-//!   └─ SET_ITEM 0x80 [item]  → [status]  启动单项
-//!      └─ 固件自己计时 3.0s / 1.5s 采样
-//!      └─ GET_STATUS 0x83 → [item][running]  轮询到 running=0
-//!      └─ GET_RESULT 0x81 → [item][n][n×u16 LE]
-//! WORK_MODE 0x03  退产测
-//! ```
-//!
-//! ## 两个容易踩的坑
-//!
-//! 1. **`WORK_MODE` 没有响应帧**。固件 `gh3220_protocol_user.c` 的
-//!    `mpt_command_handled()` 里 `WORK_MODE` 分支直接 `return true`，
-//!    不调用 `mpt_reply()`。所以进/退产测必须用 `send()` 而非 `request()`，
-//!    否则每次都要白等一个命令超时。
-//!
-//! 2. **上一项没结束就发下一项会失败**。固件返回 `status=1`。
-//!    因此每次取结果前先轮询 `GET_STATUS` 确认 `running == false`。
-//!
-//! ## 出厂模式必须复位
-//!
-//! 若产测中途出错而没退产测，芯片会一直停在产测模式，用户业务（HR/SpO2）
-//! 不工作。因此 [`MptGuard`] 在 Drop 时尽力发一次退出命令。
+//! 当前协议要求 WORK_MODE、SET_ITEM、STOP_ITEM 都返回单字节状态 ACK。
+//! 缺包、非法包和非零状态均为失败，不对旧固件的静默行为做探测或兼容。
 
+use std::future::Future;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-use gh_uprotocol::cmd;
-use gh_uprotocol::{command, mpt};
+use gh_uprotocol::{cmd, command, mpt, Frame};
+use tokio::time::Instant;
 
 use super::manager::Gh3220Manager;
+use super::session::Session;
 use super::types::Gh3220Error;
 
-/// 进产测后等待固件就绪的时间
-const ENTER_SETTLE_MS: u64 = 300;
-/// 退产测后等待固件恢复业务配置的时间
-const EXIT_SETTLE_MS: u64 = 200;
-/// 轮询状态的间隔
 const POLL_INTERVAL_MS: u64 = 100;
-/// 采样时长之外的额外等待余量（固件计时 + 读结果的下一个 tick）
+const CANCEL_POLL_MS: u64 = 10;
 const COMPLETE_MARGIN_MS: u64 = 1_200;
+const SET_ITEM_TIMEOUT_MS: u64 = 6_000;
+const RESULT_POLL_MAX_MS: u64 = 2_000;
+const MPT_QUERY_TIMEOUT_MS: u64 = 2_000;
 
-/// 单项产测结果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MptResult {
-    /// 测项编号；`0xFF` 表示固件尚无结果
+    /// 测项编号；0xFF 表示尚未发布结果。
     pub item: u8,
-    /// 该测项的数值（固件算好的 u16，通道数由固件决定）
     pub values: Vec<u16>,
 }
 
@@ -62,237 +36,370 @@ impl MptResult {
         self.item == mpt::item::NONE || self.values.is_empty()
     }
 
-    /// 卡控配置里的测项名（`base_noise` 等）
     pub fn item_name(&self) -> Option<&'static str> {
         mpt::item_name(self.item)
     }
 }
 
-/// MPT 会话
+/// 创建时固定连接，整轮请求和退出补救均不会跟随 manager 的重连。
+/// 构造只借用 manager，不分配探测状态，也不执行 I/O。
 pub struct MptSession<'a> {
-    manager: &'a Gh3220Manager,
+    session: Result<Arc<Session>, Gh3220Error>,
+    _manager: PhantomData<&'a Gh3220Manager>,
 }
 
 impl<'a> MptSession<'a> {
     pub fn new(manager: &'a Gh3220Manager) -> Self {
-        Self { manager }
+        Self {
+            session: manager.mpt_session(),
+            _manager: PhantomData,
+        }
     }
 
-    /// 进入产测模式
-    ///
-    /// 固件不回包，用单向发送。失败时直接返回错误，由调用方决定是否继续。
+    fn connection(&self) -> Result<&Arc<Session>, Gh3220Error> {
+        self.session.as_ref().map_err(Clone::clone)
+    }
+
+    async fn request(&self, req: cmd::Request, timeout_ms: u64) -> Result<Vec<u8>, Gh3220Error> {
+        Ok(self
+            .connection()?
+            .request_with_timeout(req.cmd, req.payload, Duration::from_millis(timeout_ms))
+            .await?
+            .payload)
+    }
+
+    fn ack(payload: &[u8], cmd: u8) -> Result<u8, Gh3220Error> {
+        if payload.len() != 1 {
+            return Err(Gh3220Error::Protocol(format!(
+                "MPT 0x{cmd:02X} ACK 长度应为 1，实际 {}",
+                payload.len()
+            )));
+        }
+        match payload[0] {
+            0 => Ok(0),
+            code => Err(Gh3220Error::Status { code }),
+        }
+    }
+
+    async fn send_work_mode(&self, mode: u8) -> Result<(), Gh3220Error> {
+        let payload = self
+            .request(cmd::Request::mpt_work_mode(mode), MPT_QUERY_TIMEOUT_MS)
+            .await?;
+        Self::ack(&payload, command::WORK_MODE)?;
+        tracing::info!(mode, "[gh3220 mpt] 工作模式切换已确认");
+        Ok(())
+    }
+
     pub async fn enter(&self) -> Result<(), Gh3220Error> {
-        let req = cmd::Request::mpt_work_mode(mpt::WORK_MODE_ENTER);
-        self.manager.send_only(req.cmd, req.payload).await?;
-        tokio::time::sleep(Duration::from_millis(ENTER_SETTLE_MS)).await;
-        tracing::info!("[gh3220 mpt] 已进入产测模式");
-        Ok(())
+        self.send_work_mode(mpt::WORK_MODE_ENTER).await
     }
 
-    /// 退出产测模式，恢复业务配置
     pub async fn exit(&self) -> Result<(), Gh3220Error> {
-        let req = cmd::Request::mpt_work_mode(mpt::WORK_MODE_EXIT);
-        self.manager.send_only(req.cmd, req.payload).await?;
-        tokio::time::sleep(Duration::from_millis(EXIT_SETTLE_MS)).await;
-        tracing::info!("[gh3220 mpt] 已退出产测模式");
-        Ok(())
+        self.send_work_mode(mpt::WORK_MODE_EXIT).await
     }
 
-    /// 启动单项；返回固件状态（0 = 成功）
+    pub async fn exit_unconfirmed(&self) -> Result<(), Gh3220Error> {
+        Self::send_exit_unconfirmed(self.connection()?).await
+    }
+
+    async fn send_exit_unconfirmed(session: &Session) -> Result<(), Gh3220Error> {
+        let frame = Frame::new(command::WORK_MODE, vec![mpt::WORK_MODE_EXIT]);
+        tokio::time::timeout(
+            Duration::from_millis(MPT_QUERY_TIMEOUT_MS),
+            session.send(&frame),
+        )
+        .await
+        .map_err(|_| Gh3220Error::Timeout {
+            cmd: command::WORK_MODE,
+        })?
+    }
+
+    /// 同步上下文的尽力退出；仅向本轮仍开放的 Session 发送，不宣称设备已恢复。
+    pub fn exit_now(&self) {
+        let Ok(session) = self.connection().cloned() else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!("[gh3220 mpt] 无运行时，无法投递退出补救");
+            return;
+        };
+        session.quarantine_command(command::WORK_MODE);
+        handle.spawn(async move {
+            match Self::send_exit_unconfirmed(&session).await {
+                Ok(()) => tracing::warn!("[gh3220 mpt] 已发送退出补救，尚未确认设备恢复"),
+                Err(e) => tracing::warn!(error = %e, "[gh3220 mpt] 退出补救发送失败"),
+            }
+        });
+    }
+
+    /// 成功 ACK 表示本项配置和启动完成，旧结果已被固件清空。
     pub async fn run_item(&self, item: u8) -> Result<u8, Gh3220Error> {
-        let req = cmd::Request::mpt_set_item(item);
-        let resp = self.manager.mpt_request(req.cmd, req.payload).await?;
-        Ok(resp.first().copied().unwrap_or(0))
+        expected_count(item)?;
+        let payload = self
+            .request(cmd::Request::mpt_set_item(item), SET_ITEM_TIMEOUT_MS)
+            .await?;
+        Self::ack(&payload, mpt::SET_ITEM)
     }
 
-    /// 提前停止当前项
     pub async fn stop_item(&self) -> Result<u8, Gh3220Error> {
-        let req = cmd::Request::mpt_stop_item();
-        let resp = self.manager.mpt_request(req.cmd, req.payload).await?;
-        Ok(resp.first().copied().unwrap_or(0))
+        let payload = self
+            .request(
+                cmd::Request::new(mpt::STOP_ITEM, Vec::new()),
+                MPT_QUERY_TIMEOUT_MS,
+            )
+            .await?;
+        Self::ack(&payload, mpt::STOP_ITEM)
     }
 
-    /// 查询状态：`(item, running)`
     pub async fn get_status(&self) -> Result<(u8, bool), Gh3220Error> {
-        let req = cmd::Request::mpt_get_status();
-        let resp = self.manager.mpt_request(req.cmd, req.payload).await?;
-        gh_uprotocol::cmd::parse_mpt_status(&resp)
-            .map_err(|e| Gh3220Error::Invalid(format!("MPT 状态回包非法: {e}")))
+        let payload = self
+            .request(
+                cmd::Request::new(mpt::GET_STATUS, Vec::new()),
+                MPT_QUERY_TIMEOUT_MS,
+            )
+            .await?;
+        if payload.len() != 2
+            || payload[1] > 1
+            || (payload[0] != mpt::item::NONE && expected_count(payload[0]).is_err())
+            || (payload[0] == mpt::item::NONE && payload[1] != 0)
+        {
+            return Err(Gh3220Error::Protocol("MPT 状态回包非法".to_string()));
+        }
+        Ok((payload[0], payload[1] == 1))
     }
 
-    /// 读最近一项结果
     pub async fn get_result(&self) -> Result<MptResult, Gh3220Error> {
-        let req = cmd::Request::mpt_get_result();
-        let resp = self.manager.mpt_request(req.cmd, req.payload).await?;
-        let (item, values) = gh_uprotocol::cmd::parse_mpt_result(&resp)
-            .map_err(|e| Gh3220Error::Invalid(format!("MPT 结果回包非法: {e}")))?;
+        let payload = self
+            .request(
+                cmd::Request::new(mpt::GET_RESULT, Vec::new()),
+                MPT_QUERY_TIMEOUT_MS,
+            )
+            .await?;
+        let (item, values) = cmd::parse_mpt_result(&payload)?;
+        if payload.len() != 2 + values.len() * 2 {
+            return Err(Gh3220Error::Protocol("MPT 结果包含多余字节".to_string()));
+        }
+        let count = if item == mpt::item::NONE {
+            0
+        } else {
+            expected_count(item)?
+        };
+        if values.len() != count {
+            return Err(Gh3220Error::Protocol(format!(
+                "MPT item {item} 结果数量应为 {count}，实际 {}；请检查固件产测采样和结果发布",
+                values.len()
+            )));
+        }
         Ok(MptResult { item, values })
     }
 
-    /// 等待当前项采样结束
-    ///
-    /// **真机实测的判定方式**：固件在当前项结束后会把 `GET_STATUS` 的
-    /// `item` 置为 `0xFF`、`running` 置 0。用 `item == 0xFF` 判定比只看
-    /// `running` 可靠 —— 刚发 `SET_ITEM` 时固件还没把状态切到 running，
-    /// 只看 running 会立刻认为已结束，从而读到上一项的旧结果。
-    ///
-    /// 时序（实测 item 2）：
-    /// ```text
-    /// t=0.0s  item=2   running=1
-    /// t=2.5s  item=255 running=0   ← 结束，结果已缓存
-    /// ```
-    pub async fn wait_until_idle(&self, item: u8) -> Result<(), Gh3220Error> {
-        // 先按固件时长等，避免空转轮询
-        if let Some(duration) = mpt::sampling_duration_ms(item) {
-            if duration > 0 {
-                tokio::time::sleep(Duration::from_millis(duration)).await;
-            }
+    /// deadline 包括查询、排队和轮询等待，取消在所有等待阶段都能被观察到。
+    async fn bounded<T>(
+        future: impl Future<Output = Result<T, Gh3220Error>>,
+        cancel: &AtomicBool,
+        deadline: Instant,
+        cmd: u8,
+    ) -> Result<T, Gh3220Error> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
         }
+        if Instant::now() >= deadline {
+            return Err(Gh3220Error::Timeout { cmd });
+        }
+        let cancellation = async {
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(CANCEL_POLL_MS)).await;
+            }
+        };
+        let value = tokio::select! {
+            biased;
+            _ = cancellation => return Err(cancelled()),
+            _ = tokio::time::sleep_until(deadline) => return Err(Gh3220Error::Timeout { cmd }),
+            result = future => result?,
+        };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        if Instant::now() >= deadline {
+            return Err(Gh3220Error::Timeout { cmd });
+        }
+        Ok(value)
+    }
 
-        let deadline = std::time::Instant::now()
-            + Duration::from_millis(
-                mpt::sampling_duration_ms(item).unwrap_or(0) + COMPLETE_MARGIN_MS,
-            );
+    async fn poll_delay(
+        cancel: &AtomicBool,
+        deadline: Instant,
+        cmd: u8,
+    ) -> Result<(), Gh3220Error> {
+        Self::bounded(
+            async {
+                tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+                Ok(())
+            },
+            cancel,
+            deadline,
+            cmd,
+        )
+        .await
+    }
+
+    pub async fn wait_until_idle(&self, item: u8, cancel: &AtomicBool) -> Result<(), Gh3220Error> {
+        let duration = mpt::sampling_duration_ms(item)
+            .ok_or_else(|| Gh3220Error::Invalid(format!("未知 MPT 测项 {item}")))?;
+        self.wait_idle(
+            item,
+            cancel,
+            Instant::now() + Duration::from_millis(duration + COMPLETE_MARGIN_MS),
+        )
+        .await
+    }
+
+    async fn wait_idle(
+        &self,
+        item: u8,
+        cancel: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<(), Gh3220Error> {
         loop {
-            let (status_item, running) = self.get_status().await?;
-            // 优先用 item==0xFF 判定结束
-            if status_item == mpt::item::NONE && !running {
+            let (status_item, running) =
+                Self::bounded(self.get_status(), cancel, deadline, mpt::GET_STATUS).await?;
+            if status_item != item && status_item != mpt::item::NONE {
+                return Err(Gh3220Error::Protocol(format!(
+                    "MPT 状态属于 item {status_item}，预期 {item}"
+                )));
+            }
+            if !running && status_item == mpt::item::NONE {
                 return Ok(());
             }
-            // 兼容：有些固件版本可能保留 item 但把 running 清零
-            if status_item == item && !running {
-                return Ok(());
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(Gh3220Error::Timeout {
-                    cmd: mpt::GET_STATUS,
-                });
-            }
-            tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+            Self::poll_delay(cancel, deadline, mpt::GET_STATUS).await?;
         }
     }
 
-    /// 跑完一项并取结果（完整流程）
-    pub async fn run_and_collect(&self, item: u8) -> Result<MptResult, Gh3220Error> {
+    async fn wait_for_result(
+        &self,
+        item: u8,
+        cancel: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<MptResult, Gh3220Error> {
+        loop {
+            let result =
+                Self::bounded(self.get_result(), cancel, deadline, mpt::GET_RESULT).await?;
+            if result.item == item {
+                return Ok(result);
+            }
+            // NONE 表示本轮尚未发布；其他测项绝不能归入本项。
+            if result.item != mpt::item::NONE {
+                return Err(Gh3220Error::Protocol(format!(
+                    "MPT 结果属于 item {}，预期 {item}",
+                    result.item
+                )));
+            }
+            Self::poll_delay(cancel, deadline, mpt::GET_RESULT).await?;
+        }
+    }
+
+    pub async fn run_and_collect(
+        &self,
+        item: u8,
+        cancel: &AtomicBool,
+    ) -> Result<MptResult, Gh3220Error> {
+        expected_count(item)?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
         let name = mpt::item_name(item).unwrap_or("unknown");
         tracing::info!(item, name, "[gh3220 mpt] 启动测项");
-
-        let status = self.run_item(item).await?;
-        if status != 0 {
-            return Err(Gh3220Error::Invalid(format!(
-                "{name}: 固件拒绝启动（status={status}，可能上一项仍在执行）"
-            )));
+        let duration = mpt::sampling_duration_ms(item).unwrap_or(0);
+        let start = Instant::now();
+        let total_deadline = start
+            + Duration::from_millis(
+                SET_ITEM_TIMEOUT_MS + duration + COMPLETE_MARGIN_MS + RESULT_POLL_MAX_MS,
+            );
+        let outcome = async {
+            Self::bounded(
+                self.run_item(item),
+                cancel,
+                start + Duration::from_millis(SET_ITEM_TIMEOUT_MS),
+                mpt::SET_ITEM,
+            )
+            .await?;
+            let idle_deadline = (Instant::now()
+                + Duration::from_millis(duration + COMPLETE_MARGIN_MS))
+            .min(total_deadline);
+            self.wait_idle(item, cancel, idle_deadline).await?;
+            let result_deadline =
+                (Instant::now() + Duration::from_millis(RESULT_POLL_MAX_MS)).min(total_deadline);
+            self.wait_for_result(item, cancel, result_deadline).await
         }
-
-        self.wait_until_idle(item).await?;
-
-        let result = self.get_result().await?;
-        if result.item != item {
-            return Err(Gh3220Error::Invalid(format!(
-                "{name}: 结果归属错位（期望 item={item}，实际 {})",
-                result.item
-            )));
+        .await;
+        if outcome.is_err() && cancel.load(Ordering::SeqCst) {
+            // 等待 STOP 的正常 ACK 超时；只使用本轮连接，不能跟随 manager 重连。
+            if let Err(e) = self.stop_item().await {
+                tracing::warn!(error = %e, "[gh3220 mpt] 中止测项补救失败");
+            }
         }
-        if result.values.is_empty() {
-            return Err(Gh3220Error::Invalid(format!("{name}: 固件未返回数值")));
+        match &outcome {
+            Ok(result) => {
+                tracing::info!(item, name, n = result.values.len(), "[gh3220 mpt] 测项完成")
+            }
+            Err(e) => tracing::warn!(item, name, error = %e, "[gh3220 mpt] 测项未完成"),
         }
-
-        tracing::info!(
-            item,
-            name,
-            n = result.values.len(),
-            values = ?result.values,
-            "[gh3220 mpt] 测项完成"
-        );
-        Ok(result)
+        outcome
     }
 }
 
-/// 进/退产测的 RAII 守卫
-///
-/// 用途：即使产测中途 `return Err`，也会尽力把芯片从产测模式拉回来 ——
-/// 否则用户业务（HR/SpO2）会一直不工作，而现场很难归因。
-///
-/// 因为 `Drop` 不能 await，这里只能用同步方式投递；`Gh3220Manager` 提供了
-/// 非阻塞的 [`Gh3220Manager::send_only_now`] 用于这种「最后一搏」的场景。
+fn cancelled() -> Gh3220Error {
+    Gh3220Error::Invalid("用户中止".to_string())
+}
+
+fn expected_count(item: u8) -> Result<usize, Gh3220Error> {
+    match item {
+        mpt::item::CHIP_INIT => Ok(1),
+        mpt::item::CHIP_UID => Ok(16),
+        mpt::item::BASE_NOISE => Ok(4),
+        mpt::item::PPG_NOISE | mpt::item::LPCTR | mpt::item::LPLCTR => Ok(24),
+        _ => Err(Gh3220Error::Invalid(format!("未知 MPT 测项 {item}"))),
+    }
+}
+
+/// 在发送进入命令前就武装，进入/退出失败或 future 被取消仍会尝试退出。
 pub struct MptGuard<'a> {
-    manager: &'a Gh3220Manager,
+    session: MptSession<'a>,
     exited: bool,
 }
 
 impl<'a> MptGuard<'a> {
-    /// 进入产测并返回守卫
     pub async fn enter(manager: &'a Gh3220Manager) -> Result<Self, Gh3220Error> {
-        MptSession::new(manager).enter().await?;
-        Ok(Self {
-            manager,
+        let guard = Self {
+            session: MptSession::new(manager),
             exited: false,
-        })
+        };
+        guard.session.enter().await?;
+        Ok(guard)
     }
 
-    /// 显式退出（正常路径）
+    pub fn session(&self) -> &MptSession<'a> {
+        &self.session
+    }
+
     pub async fn exit(mut self) -> Result<(), Gh3220Error> {
+        self.session.exit().await?;
         self.exited = true;
-        MptSession::new(self.manager).exit().await
+        Ok(())
     }
 }
 
 impl Drop for MptGuard<'_> {
     fn drop(&mut self) {
         if !self.exited {
-            tracing::warn!("[gh3220 mpt] 未显式退出，Drop 时补救");
-            self.manager.send_only_now(
-                command::WORK_MODE,
-                vec![mpt::WORK_MODE_EXIT],
-            );
+            self.session.exit_now();
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_result_detection() {
-        assert!(MptResult {
-            item: mpt::item::NONE,
-            values: vec![],
-        }
-        .is_empty());
-        assert!(MptResult {
-            item: 2,
-            values: vec![],
-        }
-        .is_empty());
-        assert!(!MptResult {
-            item: 2,
-            values: vec![40, 35, 37, 43],
-        }
-        .is_empty());
-    }
-
-    #[test]
-    fn result_maps_to_config_name() {
-        let r = MptResult {
-            item: mpt::item::PPG_NOISE,
-            values: vec![1],
-        };
-        assert_eq!(r.item_name(), Some("ppg_noise"));
-    }
-
-    /// 固件自报时长必须覆盖 SKIP+MAX 所需帧数
-    /// 噪声：100(SKIP)+100(MAX)=200 帧 @100Hz = 2.0s，固件设 3.0s
-    /// CTR：20+100=120 帧 @100Hz = 1.2s，固件设 1.5s
-    #[test]
-    fn firmware_duration_covers_required_frames() {
-        let noise = mpt::sampling_duration_ms(mpt::item::BASE_NOISE).unwrap();
-        assert!(noise >= 2_000, "噪声时长应覆盖 200 帧 @100Hz = 2.0s，实际 {noise}ms");
-
-        let ctr = mpt::sampling_duration_ms(mpt::item::LPCTR).unwrap();
-        assert!(ctr >= 1_200, "CTR 时长应覆盖 120 帧 @100Hz = 1.2s，实际 {ctr}ms");
-
-        // 瞬时项不等待
-        assert_eq!(mpt::sampling_duration_ms(mpt::item::CHIP_INIT), Some(0));
-    }
-}
+#[path = "mpt_tests.rs"]
+pub(super) mod regression_tests;

@@ -4,6 +4,7 @@ version = "0.8.4"
 description = "A Tauri App"
 authors = ["XiaoPb"]
 edition = "2021"
+rust-version = "1.88"
 
 [lib]
 name = "combridge_rust_lib"
@@ -38,7 +39,7 @@ rmp = "0.8"
 rmp-serde = "1.1"
 chrono = "0.4"
 chrono-tz = "0.10"
-bluest = "0.6"
+bluest = "0.7.0"
 futures = "0.3"
 dirs = "5"
 serde_yaml = "0.9"

@@ -65,7 +65,7 @@ impl BleAdapter {
 
         let adapter = Adapter::default()
             .await
-            .ok_or_else(|| ComBridgeError::ble("无法获取蓝牙适配器"))?;
+            .map_err(|e| ComBridgeError::ble(format!("无法获取蓝牙适配器: {e}")))?;
 
         info!("蓝牙适配器初始化成功");
         Ok(Self {

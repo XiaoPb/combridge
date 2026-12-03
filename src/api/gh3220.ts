@@ -145,7 +145,11 @@ export const gh3220Api = {
   },
   /* ----------------------------- 产测（S7） ----------------------------- */
 
-  /** 校验卡控 YAML + 各测项 ini 是否齐备（只读） */
+  /**
+   * 校验卡控 YAML + 各测项 ini 是否齐备（只读）。
+   *
+   * `compute_mode=mcu` 时不需要 ini，`configDir` 传空串即可。
+   */
   factoryTestValidateConfig(
     configPath: string,
     configDir: string
@@ -161,6 +165,7 @@ export const gh3220Api = {
     return invoke<Gh3220ValidateReport>('gh3220_parse_ini', { path });
   },
 
+  /** 启动一轮产测；`configDir` 在 `compute_mode=mcu` 时可传空串 */
   factoryTestStart(
     configPath: string,
     configDir: string

@@ -493,7 +493,14 @@
     },
     "waitingForSwitch": "Waiting for environment switch",
     "busy": "A factory test run is already in progress; wait for it or abort first",
-    "chipsReserved": "N/A (UID is not read on this chip)"
+    "chipsReserved": "N/A (UID is not read on this chip)",
+    "modeMcu": "Firmware (mcu)",
+    "modeApp": "Host (app)",
+    "mcuNeedsNoDir": "Not needed (firmware uses its built-in register tables, no ini)",
+    "mcuHint": "mcu mode uses built-in firmware configuration and reads firmware-computed results. No test config directory is required.",
+    "modeHint": "The compute mode comes from compute_mode in the selected YAML. To change it, edit the YAML or select another config.",
+    "pickConfigFirst": "Select a threshold YAML first",
+    "pickDirFirst": "app mode also needs the test config directory (four ini files); mcu mode does not"
   },
   "switchChip": "Switch chip",
   "tabsLabel": "Device tabs"

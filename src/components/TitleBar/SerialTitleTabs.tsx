@@ -21,7 +21,7 @@ const SerialTitleTabs: React.FC = () => {
   };
 
   return (
-    <div className="title-tabs-container">
+    <div className="title-tabs-container" data-tauri-drag-region>
       {tabs.map((tab) => {
         const isActive = tab.key === activeTabKey;
         const label = tab.tabType === 'launcher' ? t('tab.launcher') : tab.portName;

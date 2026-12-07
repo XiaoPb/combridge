@@ -23,7 +23,7 @@ const WaveformTitleTabs: React.FC = () => {
   }, [setWaveformActiveTab, visibleTabs, waveformActiveTab]);
 
   return (
-    <div className="title-bar-tabs-container">
+    <div className="title-bar-tabs-container" data-tauri-drag-region>
       {visibleTabs.map((tab) => {
         const isActive = tab.key === waveformActiveTab;
 

@@ -64,13 +64,16 @@ const DeviceTitleTabs: React.FC = () => {
     // 内层才是页签滚动区。两者必须用不同类名：此前都写 title-tabs-container，
     // 导致样式规则套在自己身上，滚动区算不出溢出，窄窗口下页签被裁掉且点不到。
     //
-    // data-tauri-drag-region 必须在本层以及内层都写：Tauri 的拖拽脚本只认
-    // 命中元素**自身**（e.target）上的属性，不向上冒泡（见 tauri/src/window/scripts/drag.js）。
-    // 内层滚动区会占满剩余宽度，它的空白处不留属性 → 标题栏中段出现拖不动的"死区"。
+    // 拖拽：Tauri 的 drag.js 只认 mousedown 命中元素**自身**的 data-tauri-drag-region，
+    // 不向上冒泡。两层容器都要标，否则切换器与页签之间的空档、页签右侧的空白
+    // 会变成拖不动的死区。
+    //
+    // 页签本身（<button role="tab">）与芯片切换器**刻意不标**：一旦被判定为拖拽区，
+    // drag.js 会 e.stopImmediatePropagation() 吞掉 mousedown，React 的 onClick
+    // 就收不到事件，页签点不动。点击优先于拖动，拖动由这些容器的空白处承担。
     <div className="title-bar-leading" data-tauri-drag-region>
       <Segmented
         size="small"
-        data-tauri-drag-region
         value={activeChip.id}
         options={CHIP_PROFILES.map((profile) => ({
           value: profile.id,

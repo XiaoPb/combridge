@@ -63,9 +63,14 @@ const DeviceTitleTabs: React.FC = () => {
     // 外层是「芯片切换器 + 页签」的横向排布容器；
     // 内层才是页签滚动区。两者必须用不同类名：此前都写 title-tabs-container，
     // 导致样式规则套在自己身上，滚动区算不出溢出，窄窗口下页签被裁掉且点不到。
-    <div className="title-bar-leading">
+    //
+    // data-tauri-drag-region 必须在本层以及内层都写：Tauri 的拖拽脚本只认
+    // 命中元素**自身**（e.target）上的属性，不向上冒泡（见 tauri/src/window/scripts/drag.js）。
+    // 内层滚动区会占满剩余宽度，它的空白处不留属性 → 标题栏中段出现拖不动的"死区"。
+    <div className="title-bar-leading" data-tauri-drag-region>
       <Segmented
         size="small"
+        data-tauri-drag-region
         value={activeChip.id}
         options={CHIP_PROFILES.map((profile) => ({
           value: profile.id,
@@ -77,6 +82,7 @@ const DeviceTitleTabs: React.FC = () => {
       />
       <div
         className="title-tabs-container"
+        data-tauri-drag-region
         role="tablist"
         aria-label={t('tabsLabel', { defaultValue: '设备页签' })}
       >

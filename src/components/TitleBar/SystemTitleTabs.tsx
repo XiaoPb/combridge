@@ -25,7 +25,7 @@ const SystemTitleTabs: React.FC = () => {
   }, [setSystemActiveTab, systemActiveTab, visibleTabs]);
 
   return (
-    <div className="title-tabs-container">
+    <div className="title-tabs-container" data-tauri-drag-region>
       {visibleTabs.map((tab) => {
         const isActive = tab.key === systemActiveTab;
 

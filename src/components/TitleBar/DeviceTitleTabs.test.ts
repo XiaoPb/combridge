@@ -36,6 +36,52 @@ describe('设备页标题栏结构', () => {
   });
 });
 
+describe('标题栏可拖动区域（回归：顶栏空白处拖不动窗口）', () => {
+  /**
+   * Tauri 的 drag.js 只检查 mousedown 命中元素**自身**的
+   * data-tauri-drag-region，不向上冒泡。凡是会铺满标题栏中段宽度的容器，
+   * 都必须自己带上这个属性，否则该区域成为拖拽死区。
+   */
+  const SUB_TAB_FILES = [
+    'SerialTitleTabs.tsx',
+    'BleTitleTabs.tsx',
+    'ProtocolTitleTabs.tsx',
+    'SystemTitleTabs.tsx',
+    'WaveformTitleTabs.tsx',
+    'OtaTitleTabs.tsx',
+    'DashboardTitleTabs.tsx',
+  ];
+
+  it.each(SUB_TAB_FILES)('%s 的页签容器自身带 data-tauri-drag-region', (file) => {
+    const src = read(`src/components/TitleBar/${file}`);
+    const container = src.match(
+      /<(?:div)\s+className="title-(?:tabs-container|bar-tabs-container)"[^>]*>/
+    );
+    expect(container, `${file} 未找到页签容器`).not.toBeNull();
+    expect(container?.[0]).toContain('data-tauri-drag-region');
+  });
+
+  it('DeviceTitleTabs 外层排布容器与内层滚动区都带拖拽属性', () => {
+    const src = read('src/components/TitleBar/DeviceTitleTabs.tsx');
+    expect(src).toMatch(/className="title-bar-leading"\s+data-tauri-drag-region/);
+
+    const tablist = src.slice(src.indexOf('className="title-tabs-container"'));
+    expect(tablist.slice(0, tablist.indexOf('>'))).toContain('data-tauri-drag-region');
+  });
+
+  it('标题栏无子页签时铺一层可拖动留白', () => {
+    const src = read('src/components/TitleBar/TitleBar.tsx');
+    expect(src).toContain('title-bar-drag-filler');
+  });
+
+  it('.title-bar-drag-filler 撑满剩余宽度', () => {
+    const body = read('src/styles/global.css');
+    const index = body.indexOf('.title-bar-drag-filler {');
+    expect(index).toBeGreaterThan(-1);
+    expect(body.slice(index, body.indexOf('}', index))).toContain('flex: 1');
+  });
+});
+
 describe('标题栏 CSS 防回归', () => {
   const css = read('src/styles/global.css');
 

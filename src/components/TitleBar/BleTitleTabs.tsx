@@ -34,7 +34,7 @@ const BleTitleTabs: React.FC = () => {
   };
 
   return (
-    <div className="title-tabs-container">
+    <div className="title-tabs-container" data-tauri-drag-region>
       {tabs.map((tab) => {
         const isActive = tab.key === (currentDevice || SCAN_TAB_KEY);
 

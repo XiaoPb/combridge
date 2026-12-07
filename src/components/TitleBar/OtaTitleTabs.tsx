@@ -29,7 +29,7 @@ const OtaTitleTabs: React.FC = () => {
   }, [otaActiveTab, setOtaActiveTab, visibleTabs]);
 
   return (
-    <div className="title-tabs-container">
+    <div className="title-tabs-container" data-tauri-drag-region>
       {visibleTabs.map((tab) => {
         const isActive = tab.key === otaActiveTab;
         return (

@@ -61,8 +61,11 @@ jobs:
           fi
 
       # ============ 设置 Rust ============
+      # 固定 Rust 版本而不是用 @stable：stable 通道会随新版本漂移，
+      # 容易出现「Cargo.lock 没变但 CI 突然编译失败」。
+      # 该值与 src-tauri/Cargo.toml 的 rust-version 保持一致，升级时一起改。
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.88.0
         with:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
@@ -85,6 +88,45 @@ jobs:
       # ============ GH3220 协议库单测 ============
       - name: Test GH3220 protocol crate
         run: cargo test --manifest-path libs/gh-uprotocol/Cargo.toml
+
+      # ============ 校验锁文件与清单一致 ============
+      # 防止「本地改了 Cargo.toml / package.json，但锁文件没提交」：
+      # 那样 CI 会自己解析出另一套版本，本地能过、CI 挂，
+      # 或者打出来的包与本地验证过的不是同一份。
+      - name: Verify lockfiles are in sync
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1) Cargo.lock 必须已反映 Cargo.toml 的解析结果（不一致时 --locked 直接失败）
+          cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 > /dev/null
+          echo "Cargo.lock 与 Cargo.toml 一致"
+
+          # 2) npm 侧：package-lock.json 必须与 package.json 一致
+          npm ls --depth=0 --json > /dev/null
+          echo "package-lock.json 与 package.json 一致"
+
+          # 3) 各 tauri-plugin 的 Rust crate 与 npm 包主次版本必须一致，
+          #    否则 `tauri build` 会直接报 mismatched Tauri packages。
+          for pkg in dialog fs opener; do
+            RUST_V=$(cargo metadata --manifest-path src-tauri/Cargo.toml --locked \
+              --format-version 1 \
+              | grep -oE "\"name\":\"tauri-plugin-${pkg}\",\"version\":\"[^\"]+\"" | head -n1 \
+              | sed -E 's/.*"version":"([^"]+)".*/\1/')
+            NPM_V=$(node -p "require('./node_modules/@tauri-apps/plugin-${pkg}/package.json').version")
+            RUST_MM=$(echo "${RUST_V}" | cut -d. -f1,2)
+            NPM_MM=$(echo "${NPM_V}" | cut -d. -f1,2)
+            echo "plugin-${pkg}: rust=${RUST_V} npm=${NPM_V}"
+            if [ "${RUST_MM}" != "${NPM_MM}" ]; then
+              echo "::error::plugin-${pkg} 两侧主次版本不一致（rust ${RUST_V} vs npm ${NPM_V}）"
+              exit 1
+            fi
+          done
+          echo "锁文件校验全部通过"
+
+      # ============ 前端测试 ============
+      - name: Run frontend tests
+        run: npm test
 
       # ============ Linux 特定依赖 ============
       - name: Install Linux Tauri dependencies
@@ -112,15 +154,16 @@ jobs:
             if [ $i -lt 3 ]; then sleep 10; fi
           done
 
-      # ============ 安装 Tauri CLI ============
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli
+      # ============ 确认 Tauri CLI 版本 ============
+      # 使用 npm 里锁定的 @tauri-apps/cli（版本由 package-lock.json 固定）。
+      # 不再 `cargo install tauri-cli`：那会每次去 crates.io 取最新版，
+      # 与项目锁定版本不一致，版本漂移会直接改变打包行为。
+      - name: Tauri CLI version
+        run: npm run tauri -- --version
 
       # ============ 构建 Tauri 应用 ============
       - name: Build Tauri app
-        working-directory: src-tauri
-        run: |
-          cargo tauri build --target ${{ matrix.target }}
+        run: npm run tauri -- build --target ${{ matrix.target }}
 
       # ============ 列出构建产物 ============
       - name: List build artifacts

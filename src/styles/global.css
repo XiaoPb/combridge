@@ -889,6 +889,14 @@ pre {
   overflow: hidden;
 }
 
+/* 没有子页签的页面：用一块可拖动留白占位。
+   Tauri 只认命中元素自身的 data-tauri-drag-region（不冒泡到父级），
+   若不铺这层留白，标题栏中段的空白处就会拖不动窗口。 */
+.title-bar-drag-filler {
+  flex: 1;
+  align-self: stretch;
+}
+
 /* 设备页标题栏：芯片切换器 + 页签的外层排布容器。
    芯片切换器固定宽度，页签区自适应并承载横向滚动。
    overflow 必须裁剪：否则窄窗口下页签会溢出到 .title-bar-right 底下，

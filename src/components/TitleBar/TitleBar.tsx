@@ -135,8 +135,9 @@ const TitleBar: React.FC = () => {
         <span className="app-name" data-tauri-drag-region>ComBridge</span>
       </div>
 
+      {/* 兜底：若某个页面没有渲染子页签，整条空白区域仍可拖动窗口。 */}
       <div className="title-bar-tabs" data-tauri-drag-region>
-        {renderSubTabs()}
+        {renderSubTabs() ?? <div className="title-bar-drag-filler" data-tauri-drag-region />}
       </div>
 
       <div className="title-bar-right">

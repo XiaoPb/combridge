@@ -51,7 +51,7 @@ const DashboardTitleTabs: React.FC = () => {
   const isJsonEditorActive = activeTabs.includes('jsonEditor');
 
   return (
-    <div className="title-tabs-container" style={{ gap: 4 }}>
+    <div className="title-tabs-container" data-tauri-drag-region style={{ gap: 4 }}>
       {visibleTabs.map((tab) => {
         const isActive = activeTabs.includes(tab.key);
 

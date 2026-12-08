@@ -63,9 +63,14 @@ jobs:
       # ============ 设置 Rust ============
       # 固定 Rust 版本而不是用 @stable：stable 通道会随新版本漂移，
       # 容易出现「Cargo.lock 没变但 CI 突然编译失败」。
-      # 该值与 src-tauri/Cargo.toml 的 rust-version 保持一致，升级时一起改。
+      #
+      # 该值必须 >= 依赖链里最高的 rust-version，而不只是本 crate 的 rust-version
+      # （那只是"本 crate 自身要求的最低版本"）。当前 Cargo.lock 中
+      # mcumgr-toolkit 0.20 / polonius-the-crab 0.6 都要求 1.89。
+      # 若构建时报 "rustc X is not supported by the following packages"，
+      # 按提示**提高**这里的版本号，不要反过来降依赖。
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.88.0
+        uses: dtolnay/rust-toolchain@1.89.0
         with:
           targets: ${{ matrix.target }}
           components: rustfmt, clippy

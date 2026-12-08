@@ -4,7 +4,9 @@ version = "0.8.5"
 description = "A Tauri App"
 authors = ["XiaoPb"]
 edition = "2021"
-rust-version = "1.88"
+# 实际可编译下限由依赖链决定：mcumgr-toolkit 0.20 / polonius-the-crab 0.6 要求 1.89。
+# 与 .github/workflows/build.yml 里固定的 Rust 版本保持一致。
+rust-version = "1.89"
 
 [lib]
 name = "combridge_rust_lib"

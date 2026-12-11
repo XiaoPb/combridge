@@ -183,4 +183,35 @@ mod tests {
         let err = validate_config_text(text, "x.yaml").unwrap_err();
         assert!(err.contains("project"), "{err}");
     }
+
+    /// 仓库里实际发布的配置必须能通过下载后的同一套校验。
+    ///
+    /// 这条测试把「仓库里的文件」与「下载后能用的内容」绑在一起：
+    /// 如果 YAML 被改坏，运行时下载的校验也会失败，这里会先一步报出来。
+    #[test]
+    fn repository_config_passes_download_validation() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("config")
+            .join("factory");
+        for name in DOWNLOADABLE_CONFIGS {
+            let path = root.join(name);
+            assert!(path.is_file(), "仓库缺少可下载配置: {}", path.display());
+            let text = std::fs::read_to_string(&path).unwrap();
+            validate_config_text(&text, name)
+                .unwrap_or_else(|e| panic!("{name} 无法通过下载校验: {e}"));
+        }
+    }
+
+    /// 下载落盘路径不应指向被 gitignore 的运行期目录之外的地方
+    #[test]
+    fn target_dir_is_under_exe_config() {
+        let dir = FactoryConfigFetcher::target_dir();
+        assert!(
+            dir.ends_with(std::path::Path::new("config").join("factory")),
+            "配置应落在 <exe>/config/factory，实际 {}",
+            dir.display()
+        );
+    }
 }

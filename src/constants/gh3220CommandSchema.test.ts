@@ -175,6 +175,9 @@ describe('V3 命令目录一致性', () => {
       'factoryTestContinue',
       'factoryTestStatus',
       'factoryTestGetResult',
+      // 产测配置获取（运行时从仓库下载，见 factory::config_fetch）
+      'factoryConfigAvailable',
+      'factoryConfigFetch',
     ]);
   });
 

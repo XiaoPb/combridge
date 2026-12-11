@@ -8,8 +8,12 @@ import {
   formatFunctionMaskNames,
   formatWorkModeLabel,
   gh3220Crc8,
+  decodeFunctionMask,
   GH3220_EVENT_MAP,
+  GH3220_FUNCTION_OFFSET_MAX,
+  GH3220_FUNCTION_LIST,
   GH3220_FUNCTION_MAP,
+  gh3220FunctionKind,
   GH3220_HEX_TEMPLATES,
   GH3220_RAW_FRAME_TEMPLATES,
   GH3220_WORK_MODE_MAP,
@@ -47,6 +51,38 @@ describe('GH3220 语义映射', () => {
   it('mask → 名称列表，未知位以 0x 兜底', () => {
     expect(formatFunctionMaskNames(0x02, 'zh')).toEqual(['心率 HR']);
     expect(formatFunctionMaskNames(0x80000000, 'zh')).toEqual(['0x80000000']);
+  });
+});
+
+describe('GH3220 功能位完整性（固件 GH3X2X_FUNC_OFFSET_MAX = 20）', () => {
+  it('功能表覆盖 bit 0..19，id 唯一且 mask === 1 << id', () => {
+    expect(GH3220_FUNCTION_LIST).toHaveLength(GH3220_FUNCTION_OFFSET_MAX);
+    const ids = GH3220_FUNCTION_LIST.map((info) => info.id).sort((a, b) => a - b);
+    expect(ids).toEqual(Array.from({ length: GH3220_FUNCTION_OFFSET_MAX }, (_, i) => i));
+    for (const info of GH3220_FUNCTION_LIST) {
+      expect(info.mask).toBe(1 << info.id);
+      expect(info.sdkMacro).toMatch(/^GH3X2X_FUNCTION_/);
+    }
+  });
+
+  it('TEST1/TEST2 有语义名，不再走未知位兜底', () => {
+    expect(GH3220_FUNCTION_MAP[13].abbr).toBe('TEST1');
+    expect(GH3220_FUNCTION_MAP[14].abbr).toBe('TEST2');
+    // 0x6000 = bit13 | bit14
+    expect(formatFunctionMaskNames(0x6000, 'zh')).toEqual(['测试模式 1 TEST1', '测试模式 2 TEST2']);
+    expect(formatFunctionMaskNames(0x6000, 'zh').some((name) => name.startsWith('0x'))).toBe(false);
+  });
+
+  it('RS0..RS2 标记为固件保留位，但仍可解析与下发', () => {
+    for (const id of [16, 17, 18]) {
+      expect(gh3220FunctionKind(id)).toBe('reserved');
+      expect(GH3220_FUNCTION_MAP[id].nameZh).toContain('保留位');
+    }
+    expect(decodeFunctionMask(0x1 << 16)).toEqual(['rs0']);
+    expect(parseFunctionMaskText('rs0,rs1,rs2')).toBe(0x70000);
+    // 正常功能仍是 known
+    expect(gh3220FunctionKind(1)).toBe('known');
+    expect(gh3220FunctionKind(99)).toBe('unknown');
   });
 });
 

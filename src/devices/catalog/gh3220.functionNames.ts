@@ -25,7 +25,12 @@ export const GH3220_FUNCTION_NAMES: Record<number, string> = {
   10: 'BT',
   11: 'RESP',
   12: 'AF',
+  13: 'TEST1',
+  14: 'TEST2',
   15: 'SOFT_ADT_IR',
+  16: 'RS0',
+  17: 'RS1',
+  18: 'RS2',
   19: 'LEAD_DET',
 };
 

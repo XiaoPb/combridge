@@ -54,7 +54,7 @@ describe('V3 语义层：功能位多选编解码', () => {
     expect(encodeFunctionMask(['adt', 'ecg'])).toBe(0x0081);
   });
 
-  it('15 项全选与文本解析结果一致', () => {
+  it('20 项全选与文本解析结果一致', () => {
     const all = GH3220_FUNCTION_LIST.map((info) => info.key);
     expect(encodeFunctionMask(all)).toBe(parseFunctionMaskText(all.join(',')));
   });
@@ -72,12 +72,16 @@ describe('V3 语义层：功能位多选编解码', () => {
   });
 
   it('未知 mask 位以 0x 占位项保留，decode(encode(x)) 往返一致', () => {
-    const keys = ['hr', '0x2000'];
+    // 用真正的"未知位"（bit19 以上、固件未定义），而不是 0x2000 —— 后者是 TEST1，
+    // 功能位表补齐后必须解码成 `test1` 而不是 0x 兜底。
+    const keys = ['hr', '0x100000'];
     const mask = encodeFunctionMask(keys);
-    expect(mask).toBe(0x2002);
-    expect(decodeFunctionMask(mask)).toEqual(expect.arrayContaining(['hr', '0x2000']));
+    expect(mask).toBe(0x100002);
+    expect(decodeFunctionMask(mask)).toEqual(expect.arrayContaining(['hr', '0x100000']));
     expect(decodeFunctionMask(0x2)).toEqual(['hr']);
     expect(encodeFunctionMask(decodeFunctionMask(0x42))).toBe(0x42);
+    // 固件已定义位不得退化成占位项
+    expect(decodeFunctionMask(0x2000)).toEqual(['test1']);
   });
 
   it('预览包含十六进制掩码与语义名', () => {
@@ -86,11 +90,11 @@ describe('V3 语义层：功能位多选编解码', () => {
     expect(formatFunctionMaskPreview(0x42, 'en')).toContain('Heart Rate HR');
   });
 
-  it('功能选项 15 项且双语 label 非空', () => {
-    expect(functionOptions('zh')).toHaveLength(15);
+  it('功能选项覆盖固件 20 位且双语 label 非空', () => {
+    expect(functionOptions('zh')).toHaveLength(20);
     expect(functionOptions('zh').every((item) => item.label.length > 0)).toBe(true);
     expect(functionOptions('en').every((item) => item.label.length > 0)).toBe(true);
-    expect(GH3220_FUNCTION_LIST.length).toBe(15);
+    expect(GH3220_FUNCTION_LIST.length).toBe(20);
   });
 });
 

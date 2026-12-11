@@ -42,7 +42,10 @@ export interface Gh3220FunctionInfo {
 /**
  * F1 功能位映射全表。
  * 真机观察：func0 = ADT(1 CH)、func1 = HR(4 CH)，与 SDK 一致。
- * id 15 / 19 的 mask 按「bit 序号」规则推导，SDK 未直接给出宏值。
+ *
+ * 完整性契约：固件 `gh3x2x_function.h` 定义 `GH3X2X_FUNC_OFFSET_MAX = 20`，
+ * 表必须覆盖 bit 0..19。任何缺位都会让 `formatFunctionMaskNames()` 把该位
+ * 当成「未知位」输出 `0x…`，UI 上就看不到对应功能。
  */
 export const GH3220_FUNCTION_LIST: Gh3220FunctionInfo[] = [
   { id: 0, key: 'adt', abbr: 'ADT', nameZh: '佩戴检测', nameEn: 'Wear Detection', mask: 0x0001, maxChannels: 8, sdkMacro: 'GH3X2X_FUNCTION_ADT' },
@@ -58,8 +61,16 @@ export const GH3220_FUNCTION_LIST: Gh3220FunctionInfo[] = [
   { id: 10, key: 'bt', abbr: 'BT', nameZh: '血压趋势 (BPTT)', nameEn: 'Blood Pressure Trend', mask: 0x0400, sdkMacro: 'GH3X2X_FUNCTION_BT' },
   { id: 11, key: 'resp', abbr: 'RESP', nameZh: '呼吸', nameEn: 'Respiration', mask: 0x0800, sdkMacro: 'GH3X2X_FUNCTION_RESP' },
   { id: 12, key: 'af', abbr: 'AF', nameZh: '房颤检测', nameEn: 'Atrial Fibrillation', mask: 0x1000, sdkMacro: 'GH3X2X_FUNCTION_AF' },
+  /** 固件产测采样时 `health_start_event_send(TEST1)` 对应的硬件测试模式位 */
+  { id: 13, key: 'test1', abbr: 'TEST1', nameZh: '测试模式 1', nameEn: 'Test mode 1', mask: 0x2000, sdkMacro: 'GH3X2X_FUNCTION_TEST1' },
+  { id: 14, key: 'test2', abbr: 'TEST2', nameZh: '测试模式 2', nameEn: 'Test mode 2', mask: 0x4000, sdkMacro: 'GH3X2X_FUNCTION_TEST2' },
   { id: 15, key: 'soft_adt_ir', abbr: 'SADT-IR', nameZh: '软件佩戴检测(红外)', nameEn: 'Soft Wear Detection (IR)', mask: 0x8000, sdkMacro: 'GH3X2X_FUNCTION_SOFT_ADT_IR' },
-  { id: 19, key: 'lead_det', abbr: 'LEAD_DET', nameZh: '心电导联检测', nameEn: 'ECG Lead Detection', mask: 0x80000, sdkMacro: '(SDK 未定义宏，按 bit 序号推导)' },
+  // RS0..RS2：头文件只写了 `/**<16 */` 之类的空注释，用途未公开。
+  // 这里保留为「可下发的保留位」，UI 标注「固件保留位」，不猜测语义。
+  { id: 16, key: 'rs0', abbr: 'RS0', nameZh: '固件保留位 RS0', nameEn: 'Reserved RS0', mask: 0x10000, sdkMacro: 'GH3X2X_FUNCTION_RS0' },
+  { id: 17, key: 'rs1', abbr: 'RS1', nameZh: '固件保留位 RS1', nameEn: 'Reserved RS1', mask: 0x20000, sdkMacro: 'GH3X2X_FUNCTION_RS1' },
+  { id: 18, key: 'rs2', abbr: 'RS2', nameZh: '固件保留位 RS2', nameEn: 'Reserved RS2', mask: 0x40000, sdkMacro: 'GH3X2X_FUNCTION_RS2' },
+  { id: 19, key: 'lead_det', abbr: 'LEAD_DET', nameZh: '心电导联检测', nameEn: 'ECG Lead Detection', mask: 0x80000, sdkMacro: 'GH3X2X_FUNCTION_LEAD_DET' },
 ];
 
 export const GH3220_FUNCTION_MAP: Record<number, Gh3220FunctionInfo> =
@@ -84,6 +95,10 @@ export const GH3220_FUNCTION_BIT_ALIASES: Record<string, number> = (() => {
     soft_adt_ir: 15,
     sadt_ir: 15,
     lead_det: 19,
+    // 保留位（固件头文件无语义注释，仅作为可解析文本）
+    rs0: 16,
+    rs1: 17,
+    rs2: 18,
   };
   for (const info of GH3220_FUNCTION_LIST) {
     aliases[info.key] = info.id;
@@ -91,6 +106,20 @@ export const GH3220_FUNCTION_BIT_ALIASES: Record<string, number> = (() => {
   }
   return aliases;
 })();
+
+/** 固件 `GH3X2X_FUNC_OFFSET_MAX`：功能位共有的 bit 数（0..19） */
+export const GH3220_FUNCTION_OFFSET_MAX = 20;
+
+/**
+ * 功能位的语义状态：`known` 正常功能、`reserved` 固件保留位。
+ *
+ * `reserved` 只影响展示（加「保留位」标注与 tooltip），**不影响下发**：
+ * 用户仍可勾选并随掩码发出去，便于按厂商文档逐位验证。
+ */
+export function gh3220FunctionKind(functionId: number): 'known' | 'reserved' | 'unknown' {
+  if (functionId >= 16 && functionId <= 18) return 'reserved';
+  return GH3220_FUNCTION_MAP[functionId] ? 'known' : 'unknown';
+}
 
 /** F2 WORK_MODE 模式值 → 语义名（数值仍原样下发给设备） */
 export interface Gh3220WorkModeInfo {

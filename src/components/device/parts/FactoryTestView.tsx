@@ -15,12 +15,14 @@ import {
   theme,
 } from 'antd';
 import {
+  DownloadOutlined,
   FolderOpenOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { message } from 'antd';
 
 import FactoryResultPanel from './FactoryResultPanel';
 import {
@@ -30,7 +32,6 @@ import {
   type ConfigFieldSpec,
   type FactoryTestAdapter,
 } from './factoryAdapter';
-
 const { Text } = Typography;
 
 /** 逐 ini 文件状态的展示顺序与标签（与后端四测项一致） */
@@ -49,8 +50,30 @@ const FactoryTestView: React.FC<{ adapter: FactoryTestAdapter }> = ({ adapter })
     tRoot(key, { ns: adapter.ns, defaultValue: key, ...options });
 
   const [showEnvSwitchModal, setShowEnvSwitchModal] = useState(false);
+  /** 正在获取配置的字段 key（用于按钮 loading） */
+  const [fetching, setFetching] = useState<string | null>(null);
   const { progress, validation } = adapter;
   const waitingSwitch = progress.status === 'waiting_for_environment_switch';
+
+  /** 从仓库下载配置；失败时把后端给的原因完整显示出来（含手动放置提示） */
+  const handleFetch = async (field: ConfigFieldSpec) => {
+    if (!field.onFetch) return;
+    setFetching(field.key);
+    try {
+      const path = await field.onFetch();
+      if (path) message.success(t('factory.fetchConfigOk'));
+    } catch (err) {
+      const text =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+            ? err
+            : JSON.stringify(err);
+      message.error(`${t('factory.fetchConfigFailed')}: ${text}`, 8);
+    } finally {
+      setFetching(null);
+    }
+  };
 
   // 进入等待点自动弹窗；离开等待点自动收起（两芯片一致）
   useEffect(() => {
@@ -94,6 +117,17 @@ const FactoryTestView: React.FC<{ adapter: FactoryTestAdapter }> = ({ adapter })
             {/* 按钮永远用动作文案（「选择/浏览」），与左侧字段标签区分开 */}
             {t(field.actionKey ?? 'factory.browse')}
           </Button>
+          {field.onFetch && (
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              disabled={field.disabled || fetching === field.key}
+              loading={fetching === field.key}
+              onClick={() => void handleFetch(field)}
+            >
+              {t(field.fetchKey ?? 'factory.fetchConfig')}
+            </Button>
+          )}
         </Space.Compact>
         {field.hintKey && (
           <Text type="secondary" style={{ fontSize: 12 }}>

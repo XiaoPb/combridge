@@ -142,6 +142,39 @@ fn resolve_uuid_result(
     }
 }
 
+/// 解析产测配置目录。
+///
+/// 按优先级尝试，命中即返回：
+/// 1. `<exe>/config/factory` —— 用户放自己配置的位置（也是开发时的布局）
+/// 2. `<exe>/_up_/config/factory` —— tauri 打包 `../config/...` 资源后的落点
+/// 3. `config/factory` —— 从仓库根直接运行时的相对路径
+///
+/// 打包用的 YAML 以仓库根 `config/factory/` 为源（`src-tauri/config/` 是运行期
+/// 目录，已被 .gitignore 排除），tauri 会把它映射到第 2 条路径。
+/// 这里一并兼容，用户无需关心配置究竟随包落在哪。
+fn resolve_factory_config_dir() -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()));
+
+    let Some(exe_dir) = exe_dir else {
+        return PathBuf::from("config/factory");
+    };
+
+    let candidates = [
+        exe_dir.join("config").join("factory"),
+        // tauri 把 `../config/...` 这类越出 src-tauri 的资源放到 `_up_/` 下
+        exe_dir.join("_up_").join("config").join("factory"),
+    ];
+    for dir in candidates {
+        if dir.is_dir() {
+            return dir;
+        }
+    }
+    // 都不存在时返回首选路径，让校验给出「目录不存在」的明确报错
+    exe_dir.join("config").join("factory")
+}
+
 pub struct FactoryTestManager {
     config_dir: Mutex<PathBuf>,
     status: Arc<Mutex<FactoryTestStatus>>,
@@ -850,11 +883,7 @@ impl FactoryTestManager {
     }
 
     pub fn new(event_bus: Arc<EventBus>) -> Self {
-        let config_dir = std::env::current_exe()
-            .ok()
-            .and_then(|exe_path| exe_path.parent().map(|p| p.to_path_buf()))
-            .map(|exe_dir| exe_dir.join("config").join("factory"))
-            .unwrap_or_else(|| PathBuf::from("config/factory"));
+        let config_dir = resolve_factory_config_dir();
 
         Self {
             config_dir: Mutex::new(config_dir),

@@ -1837,14 +1837,15 @@ tests:
 
     /// 随安装包发布的 GH3220 配置必须能通过校验。
     ///
-    /// 这条测试直接读 `src-tauri/config/factory/factory_config_GH3220.yaml`，
+    /// 这条测试直接读仓库根目录的 `config/factory/factory_config_GH3220.yaml`，
     /// 保证「随包发布」与「能跑」是同一份文件 —— 否则模板会悄悄腐化。
     ///
-    /// 该目录同时是 `tauri.conf.json` 的资源源与安装后的 `<exe>/config/factory/`，
-    /// 三者一致才不会出现「包里带了、用户却找不到」。
+    /// 源文件放在仓库根（`src-tauri/config/` 被 .gitignore 排除，是运行期目录），
+    /// 由 `tauri.conf.json` 映射到安装后的 `<exe>/config/factory/`。
     #[test]
     fn shipped_config_yaml_validates() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
             .join("config")
             .join("factory")
             .join("factory_config_GH3220.yaml");
@@ -1930,6 +1931,7 @@ tests:
     #[test]
     fn shipped_yaml_does_not_override_windows() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
             .join("config")
             .join("factory")
             .join("factory_config_GH3220.yaml");

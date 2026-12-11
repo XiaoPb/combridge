@@ -32,6 +32,9 @@ const MEASURE_KEYS: MeasureKey[] = ['base_noise', 'ppg_noise', 'lpctr', 'lplctr'
 /** 与后端 `FACTORY_PROGRESS_TOPIC` 一致 */
 const FACTORY_PROGRESS_TOPIC = 'gh3220:factory_test_progress';
 
+/** 随包/可从仓库获取的卡控配置名（与后端白名单一致） */
+const FACTORY_CONFIG_NAME = 'factory_config_GH3220.yaml';
+
 const IDLE_PROGRESS: FactoryProgressView = { status: 'idle', progress: 0 };
 
 /**
@@ -316,6 +319,20 @@ export function useGh3220FactoryAdapter(): FactoryTestAdapter {
     if (next?.status === 'idle') await loadResult();
   }, [syncStatus, loadResult]);
 
+  /** 从仓库获取产测配置：本地有则复用，没有则下载；拿到路径后自动校验 */
+  const fetchConfig = useCallback(async (): Promise<string | null> => {
+    const path = await gh3220Api.factoryConfigFetch(FACTORY_CONFIG_NAME);
+    if (!alive.current) return null;
+    // 下载完直接当作「已选择」处理，省掉用户再点一次选择
+    resultVersion.current += 1;
+    inputs.current.config = path;
+    setConfigPath(path);
+    setResult(null);
+    setDurationMs(null);
+    await validate(path, inputs.current.dir);
+    return path;
+  }, [validate]);
+
   const configFields = useCallback((): ConfigFieldSpec[] => {
     const fields: ConfigFieldSpec[] = [
       {
@@ -325,8 +342,10 @@ export function useGh3220FactoryAdapter(): FactoryTestAdapter {
         value: configPath,
         placeholderKey: 'factory.notSelected',
         actionKey: 'factory.selectFile',
+        fetchKey: 'factory.fetchConfig',
         disabled: running,
         onSelect: pickConfig,
+        onFetch: fetchConfig,
       },
     ];
     if (isMcu) {

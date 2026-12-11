@@ -1,0 +1,170 @@
+# ============================================================================
+# GH3220 产测卡控配置（随安装包发布）
+# ----------------------------------------------------------------------------
+# 适用：ComBridge 产测页 / MCP `combridge_gh3220_factory_test`
+# 格式：与 `factory_config_GH3036.yaml` 同一套字段与语义
+# 版本：v1.1（2026-12-11）
+#
+# 【怎么用】
+#   1. 产测页 →「测项配置」选择本文件；
+#   2. compute_mode=mcu 时无需再选「测试配置目录」；
+#   3. 点「启动」，按提示在 LPLCTR 前切换测试环境（反射面）后点「继续」。
+#
+# 【执行流程】（与 GH3036 完全一致）
+#   Prepare → ChipInit → Uuid → BaseNoise → PpgNoise → Lpctr
+#   → EnvironmentSwitch（人工换环境，600s 超时）→ Lplctr → Cleanup
+#
+# 【⚠️ 阈值必须按规格替换】
+#   本文件里的阈值来自产测规格的初始值，并**未**逐通道标定。
+#   每次固件或光学结构变更后都需要重新确认，不能直接当作验收依据。
+# ============================================================================
+
+project: "GH3220"
+version: "1.1"
+chip: gh3220
+description: "GH3220 产测卡控配置（mcu 模式，固件自算）"
+
+# ----------------------------------------------------------------------------
+# 计算模式
+# ----------------------------------------------------------------------------
+#   mcu（本文件默认）= 固件按内置寄存器表（索引 2..5）自行配置并采样，
+#                      宿主只发 0x80/0x83/0x81 取结果。
+#                      **不需要厂商 ini，也不需要「测试配置目录」。**
+#   app              = 宿主解析厂商 ini → 0xA1 下发 → 0x0C START →
+#                      收 0x0B 原始帧自行统计。需要 4 份 ini。
+#
+# 为什么默认用 mcu：
+#   - 固件已经把寄存器表、采样时长、统计逻辑做好了，宿主不再重复配置，
+#     避免「宿主下发 ini 覆盖固件配置」这类隐蔽问题；
+#   - CHIP UID 只有在 mcu 模式下才拿得到真实值。
+compute_mode: mcu
+
+global:
+  # 单个测项未配阈值时的兜底算子
+  default_operator: "lt"
+  # stop     = 第一个失败测项即中止（产线默认，避免继续浪费时间）
+  # continue = 记录失败后继续跑完（返修分析用）
+  fail_action: "stop"
+
+tests:
+  # ─────────────────────────── 芯片初始化（MPT item 0）───────────────────────────
+  chip_init:
+    enabled: true
+    mode: 1
+    channels: 1
+    unit: status
+    description: "固件 SDK 初始化状态（1 = 成功）"
+    global_threshold:
+      operator: eq
+      value: 1
+
+  # ───────────────────────────── CHIP UID（MPT item 1）─────────────────────────────
+  # 固件返回 16 个 u16：前三个是 product H / product L / chip id，其余为 0。
+  # 每块板不同，所以只要求「读到」，不做数值卡控。
+  # 字段形状与 GH3036 的 chip_uid 保持一致（无 unit、无阈值）。
+  chip_uid:
+    enabled: true
+    mode: 2
+    channels: 16
+    description: "芯片标识；全 0 时判失败并重试一次"
+
+  # ──────────────────────────── 基底噪声（MPT item 2）────────────────────────────
+  # 固件返回 4 个 u16，单位 uV（负数以补码形式给出）
+  #
+  # ⚠️ 不写 `compute.timeout_ms`：采样时长由代码按测项决定
+  #    （噪声 3.0s + 余量、CTR 1.5s，与固件 MPT 口径一致）。
+  #    一旦在这里写死，就会把内置窗口覆盖掉。
+  base_noise:
+    enabled: true
+    mode: 4
+    channels: 4
+    unit: "uV"
+    description: "暗环境下底噪"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+    global_threshold:
+      operator: "lt"
+      value: 100                       # 规格初值，未逐通道标定
+      description: "所有通道底噪应小于 100 uV"
+    channel_rules:
+      - channels: [0, 1]
+        operator: "lt"
+        value: 50                      # 规格初值，未逐通道标定
+        description: "通道 0-1 底噪应小于 50 uV"
+
+  # ───────────────────────────── PPG 噪声（MPT item 3）────────────────────────────
+  # 固件返回 24 个 u16（CONFIG_FACTORY_PPG_NOISE_NUM=24）
+  ppg_noise:
+    enabled: true
+    mode: 8
+    channels: 24
+    unit: "uV"
+    description: "PPG 通道噪声"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 200
+      is_continuous: true
+    global_threshold:
+      operator: "lt"
+      value: 500                       # 规格初值，未逐通道标定
+      description: "所有通道 PPG 噪声应小于 500 uV"
+    channel_rules:
+      - channels: [0, 1, 2]
+        operator: "lt"
+        value: 400                     # 规格初值，未逐通道标定
+        description: "通道 0-2 PPG 噪声应小于 400 uV"
+
+  # ─────────────────────────────── LPCTR（MPT item 4）─────────────────────────────
+  # 固件返回 24 个 u16，单位 nA/mA
+  lpctr:
+    enabled: true
+    mode: 16
+    channels: 24
+    unit: "nA/mA"
+    description: "低驱动 CTR，单位 nA/mA"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 1000]                 # 规格初值，未逐通道标定
+      description: "所有通道 LPCTR 应在 0-1000"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4]
+        operator: "range"
+        range: [100, 800]              # 规格初值，未逐通道标定
+        description: "通道 0-4 LPCTR 应在 100-800"
+
+  # ────────────────────────────── LPLCTR（MPT item 5）─────────────────────────────
+  # ⚠️ 启动前会**停下来等待人工切换测试环境**（反射面），确认后才继续。
+  # ⚠️ 固件一次只返回 24 个通道（契约），不足 24 个会判 RESULT_COUNT_MISMATCH。
+  lplctr:
+    enabled: true
+    mode: 32
+    channels: 24
+    unit: "nA/mA"
+    description: "高驱动 CTR，单位 nA/mA；采样前需切换反射面"
+    compute:
+      sample_rate_hz: 100
+      min_number: 100
+      skip_number: 0
+      is_continuous: false
+      gain_k: 100.0
+      led_current_ma: 20.0
+    global_threshold:
+      operator: "range"
+      range: [0, 2000]                 # 规格初值，未逐通道标定
+      description: "所有通道 LPLCTR 应在 0-2000"
+    channel_rules:
+      - channels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        operator: "range"
+        range: [100, 1500]             # 规格初值，未逐通道标定
+        description: "通道 0-9 LPLCTR 应在 100-1500"

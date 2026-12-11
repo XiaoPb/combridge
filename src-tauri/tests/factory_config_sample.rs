@@ -9,9 +9,11 @@ use combridge_rust_lib::factory::result_csv;
 use combridge_rust_lib::gh3036::threshold_config::FactoryThresholdConfig;
 
 fn config_path(name: &str) -> std::path::PathBuf {
-    // 配置现位于 `src-tauri/config/factory/`：既是 tauri 资源源，
-    // 也是安装后的 `<exe>/config/factory/`（与 GH3036 的默认查找路径一致）
+    // 源文件在仓库根 `config/factory/`（src-tauri/config 是运行期目录，已 gitignore），
+    // 由 tauri.conf.json 映射到安装后的 `<exe>/config/factory/`
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .join("config/factory")
         .join(name)
 }

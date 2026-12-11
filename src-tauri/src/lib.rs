@@ -532,6 +532,8 @@ pub fn run() {
             commands::gh3220::gh3220_factory_test_status,
             commands::gh3220::gh3220_factory_test_get_result,
             commands::gh3220::gh3220_parse_ini,
+            commands::gh3220::gh3220_factory_config_available,
+            commands::gh3220::gh3220_factory_config_fetch,
             commands::gh3220::gh3220_get_command_codes,
             commands::ota::ota_list_protocols,
             commands::ota::ota_validate_package,

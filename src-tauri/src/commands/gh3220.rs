@@ -416,6 +416,29 @@ pub async fn gh3220_factory_test_get_result(
     Ok(factory.inner().result())
 }
 
+// ---------------------------------------------------------------------------
+// 产测配置获取（运行时下载，见 `factory::config_fetch`）
+// ---------------------------------------------------------------------------
+
+/// 本地是否已有该配置文件
+#[tauri::command]
+pub async fn gh3220_factory_config_available(name: String) -> bool {
+    crate::factory::is_config_available(&name)
+}
+
+/// 确保配置文件在本地可用：本地有则直接返回路径，否则从仓库下载。
+///
+/// 返回落盘后的绝对路径，前端可直接用它调用 `factory_test_start`。
+#[tauri::command]
+pub async fn gh3220_factory_config_fetch(name: String) -> Result<String, ErrorResponse> {
+    let fetcher = crate::factory::FactoryConfigFetcher::new();
+    fetcher
+        .ensure(&name)
+        .await
+        .map(|path| path.to_string_lossy().to_string())
+        .map_err(|e| crate::error::ComBridgeError::io(e).to_error_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,12 +10,17 @@
 //! 2. 结果 CSV 表头只追加不改序，避免破坏产线下游脚本。
 //! 3. 所有解析与校验一律返回结构化错误，不 panic。
 
+pub mod config_fetch;
 pub mod ini;
 pub mod ini_dir;
 pub mod measurement;
 pub mod plan;
 pub mod result_csv;
 pub mod threshold;
+
+pub use config_fetch::{
+    is_config_available, local_config_path, FactoryConfigFetcher, DOWNLOADABLE_CONFIGS,
+};
 
 pub use ini_dir::{resolve_test_config, IniDirError};
 pub use measurement::{ChannelMeasurement, FactoryComputeMode};

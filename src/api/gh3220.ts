@@ -192,4 +192,20 @@ export const gh3220Api = {
   factoryTestGetResult(): Promise<Gh3220FactoryResult | null> {
     return invoke<Gh3220FactoryResult | null>('gh3220_factory_test_get_result');
   },
+
+  /* ---------------------- 产测配置获取（运行时下载） ---------------------- */
+
+  /** 本地是否已有该产测配置 */
+  factoryConfigAvailable(name: string): Promise<boolean> {
+    return invoke<boolean>('gh3220_factory_config_available', { name });
+  },
+
+  /**
+   * 确保产测配置在本地可用：本地有则直接返回路径，否则从仓库下载。
+   *
+   * 返回落盘后的绝对路径，可直接传给 `factoryTestStart`。
+   */
+  factoryConfigFetch(name: string): Promise<string> {
+    return invoke<string>('gh3220_factory_config_fetch', { name });
+  },
 };

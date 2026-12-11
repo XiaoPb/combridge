@@ -41,6 +41,13 @@ export interface ConfigFieldSpec {
   placeholderKey?: string;
   /** 选择按钮的文案 i18n key（与字段标签分开，避免同页出现两个相同文案） */
   actionKey?: string;
+  /**
+   * 「获取配置」按钮：从仓库下载到本地（仅 GH3220 有卡控 YAML）。
+   * 返回落盘路径，调用方据此回填字段 value。
+   */
+  onFetch?: () => Promise<string | null>;
+  /** 获取按钮的文案 i18n key */
+  fetchKey?: string;
   /** 是否禁用选择按钮（运行中） */
   disabled?: boolean;
   /** 选择动作；`info` 类字段没有 */

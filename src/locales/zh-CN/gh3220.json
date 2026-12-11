@@ -507,7 +507,11 @@
     "mcuHint": "mcu 模式使用固件内置配置并读取固件计算结果，无需选择测试配置目录。",
     "modeHint": "计算模式由所选 YAML 的 compute_mode 决定。要更改模式，请编辑 YAML 或选择另一份配置。",
     "pickConfigFirst": "请先选择卡控配置（YAML）",
-    "pickDirFirst": "app 模式还需要选择「测试配置目录」（内含四份 ini）；mcu 模式不需要"
+    "pickDirFirst": "app 模式还需要选择「测试配置目录」（内含四份 ini）；mcu 模式不需要",
+    "title": "产测自动化",
+    "configStatus": "配置文件状态",
+    "pass": "通过",
+    "fail": "失败"
   },
   "switchChip": "切换芯片",
   "tabsLabel": "设备页签"

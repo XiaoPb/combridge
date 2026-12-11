@@ -236,7 +236,48 @@
     "prerequisites": "接入所需的前置条件",
     "prereqThreshold": "卡控配置",
     "prereqRegisters": "寄存器配置文件",
-    "prereqDir": "产测工作目录"
+    "prereqDir": "产测工作目录",
+    "notSelected": "（未选择）",
+    "computeMode": "计算模式",
+    "errorsPrefix": "配置错误",
+    "prereqHint": "测项 YAML 由本仓库维护，芯片 ini 由厂商功能配置工具导出",
+    "refresh": "刷新",
+    "runDuration": "耗时",
+    "waitingForSwitch": "等待切换测试环境",
+    "envSwitchTitle": "请切换测试环境",
+    "envSwitchHint": "噪声测试已完成，CTR 测试需要反射面。切换后点击「确认已切换」。",
+    "envSwitchConfirm": "确认已切换",
+    "browse": "浏览…",
+    "resultTitle": "产测结果",
+    "resultEmpty": "尚未执行产测",
+    "deviceInfo": "设备信息",
+    "errorCode": "错误码",
+    "resultCsv": "结果 CSV",
+    "chipsReserved": "不适用（本机型不读取 UID）",
+    "testItems": "测项配置",
+    "selectFile": "选择文件",
+    "modeMcu": "固件计算（mcu）",
+    "runTitle": "产测执行",
+    "configTitle": "产测配置",
+    "mcuNeedsNoDir": "不需要（固件按内置寄存器表执行，不读 ini）",
+    "finishedPass": "产测通过",
+    "finishedFail": "产测未通过",
+    "busy": "已有一轮产测在执行，请等待其结束或先中止",
+    "runFailed": "产测执行失败",
+    "stopRequested": "已请求中止，当前测项结束后停止",
+    "continueRequested": "已继续",
+    "validationFailed": "配置校验失败",
+    "summary": "{{total}} 个测项 / {{enabled}} 启用",
+    "resolvedFiles": "测项与配置文件",
+    "mcuHint": "mcu 模式使用固件内置配置并读取固件计算结果，无需选择测试配置目录。",
+    "status": {
+      "idle": "空闲",
+      "running": "执行中",
+      "waiting_for_environment_switch": "等待环境切换",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "已中止"
+    }
   },
   "threshold": {
     "title": "产测配置生成",
@@ -301,5 +342,8 @@
     "rpcKeys": "RPC 键",
     "workMode": "工作模式",
     "selectedFunctions": "已选功能"
+  },
+  "commands": {
+    "cancel": "取消"
   }
 }

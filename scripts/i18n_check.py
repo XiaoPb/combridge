@@ -15,6 +15,13 @@ import os
 import re
 import sys
 
+# Windows 控制台默认 GBK，打印 ✅/❌ 会抛 UnicodeEncodeError 让脚本自己崩掉
+# （实测在 cmd/PowerShell 下直接 1 个字符就退出）。统一改用 UTF-8 输出。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 LOCALES = os.path.join(ROOT, "src", "locales")
@@ -155,7 +162,70 @@ def main():
                         dynamic.append(f"{rel}:{lineno}")
     print(f"\n动态拼接 key 调用点: {len(dynamic)}（需人工复核，脚本无法静态验证）")
 
+    # ── 共享视图 key 的跨命名空间校验 ──────────────────────────────────
+    # 上面只校验「代码里写死的 key 至少在某个命名空间存在」，抓不到这类问题：
+    # 共享组件通过适配器字段拿 key（t(field.labelKey)），
+    # 只在 gh3220 补了文案、gh3036 漏了 40 个，发布版就整屏显示原始 key。
+    # 这里对共享视图显式声明的 key 清单，逐个校验所有芯片命名空间。
+    shared = check_shared_view_keys(zh, en)
+    if shared:
+        failed = True
+        print(f"\n[共享视图] {len(shared)} 个 key 在部分命名空间缺失:")
+        for line in shared:
+            print(f"  ✗ {line}")
+    else:
+        print("[共享视图] 所有命名空间均覆盖 ✅")
+
     return 1 if failed else 0
+
+
+# 共享产测视图（GH3036 / GH3220 共用）约束的命名空间
+SHARED_VIEW_NS = ("gh3220", "gh3036")
+SHARED_VIEW_TEST = os.path.join(
+    SRC, "components", "device", "parts", "FactoryTestView.i18n.test.ts"
+)
+
+
+def load_shared_view_keys():
+    """从 `FactoryTestView.i18n.test.ts` 里抽出 FACTORY_VIEW_KEYS 清单。
+
+    以测试文件为单一来源，避免脚本里再维护一份会漂移的列表。
+    """
+    if not os.path.isfile(SHARED_VIEW_TEST):
+        return []
+    with io.open(SHARED_VIEW_TEST, encoding="utf-8") as fh:
+        text = fh.read()
+    block = re.search(
+        r"FACTORY_VIEW_KEYS\s*=\s*\[(.*?)\]\s*as\s*const", text, re.S
+    )
+    if not block:
+        return []
+    return re.findall(r"'([A-Za-z0-9_.\-]+)'", block.group(1))
+
+
+def check_shared_view_keys(zh, en):
+    """共享视图的 key 必须在每个芯片命名空间都存在。
+
+    返回问题描述列表（空列表 = 通过）。
+    """
+    keys = load_shared_view_keys()
+    if not keys:
+        return [f"未能从 {SHARED_VIEW_TEST} 解析 FACTORY_VIEW_KEYS"]
+
+    problems = []
+    for label, flat in (("zh-CN", zh), ("en-US", en)):
+        for ns in SHARED_VIEW_NS:
+            pool = flat.get(ns)
+            if pool is None:
+                problems.append(f"{label}/{ns}.json 不存在")
+                continue
+            missing = [k for k in keys if k not in pool]
+            if missing:
+                problems.append(
+                    f"{label}/{ns}.json 缺 {len(missing)} 个: {', '.join(missing[:8])}"
+                    + (" …" if len(missing) > 8 else "")
+                )
+    return problems
 
 
 if __name__ == "__main__":

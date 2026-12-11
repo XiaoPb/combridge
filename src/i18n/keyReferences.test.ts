@@ -137,4 +137,30 @@ describe('i18n 引用完整性', () => {
       expect(missing.slice(0, 40)).toEqual([]);
     });
   }
+
+  /**
+   * 共享视图的「间接引用」必须覆盖所有芯片命名空间。
+   *
+   * `FactoryTestView` 通过适配器字段拿到 key（`t(field.labelKey)`），
+   * 静态扫描看不到具体值；v0.8.6 正是因此漏掉了 gh3036 的 40 个 key，
+   * 发布版整屏显示原始 key。这里把共享视图的 key 契约当作一等公民校验。
+   */
+  it('共享产测视图的每个 key 都存在于 gh3220 与 gh3036 两个命名空间', async () => {
+    const { FACTORY_VIEW_KEYS } = await import(
+      '../components/device/parts/FactoryTestView.i18n.test'
+    );
+
+    for (const lang of LANGS) {
+      const flat = loadLang(lang);
+      for (const ns of ['gh3220', 'gh3036']) {
+        const pool = flat[ns];
+        expect(pool, `缺少命名空间 ${lang}/${ns}`).toBeTruthy();
+        const missing = FACTORY_VIEW_KEYS.filter((key) => !pool.has(key));
+        expect(
+          missing,
+          `${lang}/${ns} 缺少共享视图 key: ${missing.join(', ')}`
+        ).toEqual([]);
+      }
+    }
+  });
 });

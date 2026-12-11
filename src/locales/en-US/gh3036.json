@@ -236,7 +236,48 @@
     "prerequisites": "Prerequisites",
     "prereqThreshold": "Limit config",
     "prereqRegisters": "Register config files",
-    "prereqDir": "Factory working directory"
+    "prereqDir": "Factory working directory",
+    "notSelected": "(not selected)",
+    "computeMode": "Compute mode",
+    "errorsPrefix": "Config errors",
+    "prereqHint": "Test YAML is maintained in this repo; the chip ini is exported by the vendor config tool",
+    "refresh": "Refresh",
+    "runDuration": "Duration",
+    "waitingForSwitch": "Waiting for environment switch",
+    "envSwitchTitle": "Switch the test environment",
+    "envSwitchHint": "Noise tests finished; CTR tests need a reflective surface. Switch, then click Confirm.",
+    "envSwitchConfirm": "Confirm switched",
+    "browse": "Browse…",
+    "resultTitle": "Factory Test Result",
+    "resultEmpty": "No run yet",
+    "deviceInfo": "Device info",
+    "errorCode": "Error code",
+    "resultCsv": "Result CSV",
+    "chipsReserved": "N/A (UID is not read on this chip)",
+    "testItems": "Test config",
+    "selectFile": "Select",
+    "modeMcu": "Firmware (mcu)",
+    "runTitle": "Factory Test Run",
+    "configTitle": "Factory Test Config",
+    "mcuNeedsNoDir": "Not needed (firmware uses its built-in register tables, no ini)",
+    "finishedPass": "Factory test passed",
+    "finishedFail": "Factory test did not pass",
+    "busy": "A factory test run is already in progress; wait for it or abort first",
+    "runFailed": "Factory test run failed",
+    "stopRequested": "Abort requested; stops after the current test",
+    "continueRequested": "Continued",
+    "validationFailed": "Config validation failed",
+    "summary": "{{total}} tests / {{enabled}} enabled",
+    "resolvedFiles": "Test items and files",
+    "mcuHint": "mcu mode uses built-in firmware configuration and reads firmware-computed results. No test config directory is required.",
+    "status": {
+      "idle": "Idle",
+      "running": "Running",
+      "waiting_for_environment_switch": "Waiting for environment switch",
+      "completed": "Completed",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    }
   },
   "threshold": {
     "title": "Factory Config Generator",
@@ -301,5 +342,8 @@
     "rpcKeys": "RPC keys",
     "workMode": "Work mode",
     "selectedFunctions": "Selected functions"
+  },
+  "commands": {
+    "cancel": "Cancel"
   }
 }

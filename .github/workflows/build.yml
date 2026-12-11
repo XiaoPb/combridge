@@ -133,6 +133,23 @@ jobs:
       - name: Run frontend tests
         run: npm test
 
+      # ============ i18n 硬性门禁 ============
+      # v0.8.6 发布版曾整屏显示 `factory.notSelected` 这类原始 key：
+      # 共享视图只在 gh3220 命名空间补了文案，gh3036 缺 40 个 key。
+      # 这里单独跑一组更窄、更早失败的检查，让「缺翻译」在发布前就暴露，
+      # 而不是等用户装完看到一屏 key。
+      - name: i18n completeness gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx vitest run \
+            src/components/device/parts/FactoryTestView.i18n.test.ts \
+            src/i18n/keyReferences.test.ts \
+            src/i18n/parity.test.ts
+          # 共享视图的 key 还要在**每个芯片命名空间**都齐全（vitest 之外的独立校验，
+          # 覆盖 t(field.labelKey) 这类静态扫描看不到的间接引用）
+          python3 scripts/i18n_check.py
+
       # ============ Linux 特定依赖 ============
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'

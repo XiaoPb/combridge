@@ -295,8 +295,8 @@ pub const TOOL_GUIDES: &[ToolGuide] = &[
         domain: "gh3220",
         summary: "GH3220 产测（内容与格式对齐 GH3036）：6 测项固定流程 + 结果 CSV。",
         prerequisites: &[
-            "需要 config_path（卡控 YAML，模板见 config/factory/factory_config_GH3220.yaml）",
-            "需要 config_dir：内含 Base_Noise / PPG_Noise / LPCTR / LPLCTR 四份厂商 ini",
+            "需要 config_path（卡控 YAML，安装后在 <exe>/config/factory/factory_config_GH3220.yaml）",
+            "mcu 模式不需要 config_dir；app 模式需要 config_dir：内含 Base_Noise / PPG_Noise / LPCTR / LPLCTR 四份厂商 ini",
             "设备需已连接（connect）；产测过程独占设备，GUI 不要同时操作",
         ],
         notes: &[
@@ -306,7 +306,7 @@ pub const TOOL_GUIDES: &[ToolGuide] = &[
             "结果 CSV 与 GH3036 同列，路径 <CSV根>/factory/factory_gh3220_<项目>_<日期>.csv。",
             "占位项：测试模式命令（以重下发 ini 替代）、mcu 计算模式、CHIP UID —— 结果 notes 里会显式标注。",
         ],
-        example: r#"{"action": "start", "config_path": "config/factory/factory_config_GH3220.yaml", "config_dir": "D:/cfg/gh3220", "max_wait_s": 240}"#,
+        example: r#"{"action": "start", "config_path": "<exe>/config/factory/factory_config_GH3220.yaml", "config_dir": "", "max_wait_s": 240}"#,
         risk: "write",
     },
     ToolGuide {

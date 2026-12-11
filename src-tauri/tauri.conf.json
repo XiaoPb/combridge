@@ -46,7 +46,9 @@
     "copyright": "Copyright © 2023 Xiaopb. All rights reserved.",
     "license": "MIT",
     "resources": [
-      "parser_scripts/*"
+      "parser_scripts/*",
+      "config/factory/factory_config_GH3220.yaml",
+      "config/factory/factory_config_GH3036.yaml"
     ],
     "windows": {
       "certificateThumbprint": null,

@@ -9,9 +9,9 @@ use combridge_rust_lib::factory::result_csv;
 use combridge_rust_lib::gh3036::threshold_config::FactoryThresholdConfig;
 
 fn config_path(name: &str) -> std::path::PathBuf {
+    // 配置现位于 `src-tauri/config/factory/`：既是 tauri 资源源，
+    // 也是安装后的 `<exe>/config/factory/`（与 GH3036 的默认查找路径一致）
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
         .join("config/factory")
         .join(name)
 }
@@ -116,7 +116,13 @@ fn gh3220_compute_blocks_are_fully_specified() {
         let compute = item.and_then(|i| i.compute.as_ref()).expect("测量测项必须有 compute");
         assert!(compute.sample_rate_hz.is_some());
         assert!(compute.min_number.is_some());
-        assert!(compute.timeout_ms.is_some());
+        // 采样时长**必须留空**：窗口由代码按测项决定
+        // （噪声 3.0s + 余量 / CTR 1.5s，与固件 MPT 口径一致）。
+        // 在这里写死 timeout_ms 会把内置窗口覆盖掉。
+        assert!(
+            compute.timeout_ms.is_none(),
+            "compute.timeout_ms 不应写死，采样窗口由代码决定"
+        );
     }
 }
 

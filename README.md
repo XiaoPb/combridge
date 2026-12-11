@@ -364,16 +364,15 @@ combridge-rust/
 │   │   └── custom_example.lua    # 自定义示例
 │   ├── capabilities/             # Tauri 权限配置
 │   ├── Cargo.toml                # Rust 依赖配置
-│   └── tauri.conf.json           # Tauri 配置
+│   ├── tauri.conf.json           # Tauri 配置
+│   └── config/factory/           # 产测卡控配置（打包为 <exe>/config/factory/）
+│       ├── factory_config_GH3036.yaml
+│       └── factory_config_GH3220.yaml
 │
 ├── libs/                         # C/C++ 库
 │   └── protocol_rust/            # GH3036 协议库
 │       ├── gh-rpc/               # GH-RPC 通信库
 │       └── rpc/                  # RPC 框架
-│
-├── config/                       # 配置文件
-│   └── factory/                  # 工厂配置
-│       └── factory_config_GH3036.yaml
 │
 └── docs/                         # 文档
     ├── api.md                    # API 文档

@@ -176,6 +176,30 @@ export interface Gh3220StepResult {
   timestamp: number;
 }
 
+/** 单通道判定明细（与后端 `ChannelEvaluationResult` 同构，也与 GH3036 一致） */
+export interface FactoryChannelEvaluation {
+  channelIndex: number;
+  value: number | null;
+  pass: boolean;
+  /** 可读的阈值条件，如 `< 100 uV` / `∈[0, 1000] nA/mA` */
+  thresholdDisplay: string;
+  operator: string;
+  thresholdValue: number | null;
+  thresholdRange: [number, number] | null;
+  description: string | null;
+}
+
+/** 单个测量测项的判定结果（与后端 `TestEvaluationResult` 同构） */
+export interface FactoryTestEvaluation {
+  testName: string;
+  enabled: boolean;
+  pass: boolean;
+  channelResults: FactoryChannelEvaluation[];
+  message: string;
+  description: string | null;
+  unit: string | null;
+}
+
 export type Gh3220FactoryStatus =
   | 'idle'
   | 'running'
@@ -203,6 +227,8 @@ export interface Gh3220FactoryResult {
   steps: Gh3220StepResult[];
   /** 占位/跳过的项说明 */
   notes: string[];
+  /** 四项测量测项的逐通道判定明细；老后端可能没有该字段 */
+  evaluation?: FactoryTestEvaluation[];
 }
 
 export interface Gh3220FactoryProgress {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Card, Collapse, Descriptions, Space, Table, Tag, Typography } from 'antd';
+import { Card, Collapse, Descriptions, Space, Table, Tag, Typography, theme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -10,6 +10,21 @@ const { Text } = Typography;
 export interface ChannelMeasurement {
   computedValue: number | null;
   deviceValue: number | null;
+}
+
+/**
+ * 单通道判定明细（两芯片同构）。
+ *
+ * GH3036 由后端 `evaluationResult.channel_results` 提供；
+ * GH3220 由 `Gh3220FactoryResult.evaluation` 提供。
+ * 有了它，结果面板才能显示「这一通道为什么判 FAIL」。
+ */
+export interface ChannelEvaluationView {
+  channelIndex: number;
+  value: number | null;
+  pass: boolean;
+  /** 可读的阈值条件，如 `< 100 uV` / `∈[0, 1000] nA/mA` / `requires a reading` */
+  thresholdDisplay: string;
 }
 
 /** 面板输入：与 GH3036 / GH3220 的产测结果同构 */
@@ -23,6 +38,15 @@ export interface FactoryResultModel {
   deviceInfo?: string;
   /** 四个测量测项的通道数据 */
   measurements: Partial<Record<MeasureKey, ChannelMeasurement[]>>;
+  /**
+   * 四个测量测项的逐通道判定明细。
+   *
+   * 可选：老数据/老后端没有这段时，面板退回到只显示通道数值。
+   * 两芯片都提供了就会显示「阈值条件」与「判定」两列，做到前端无感。
+   */
+  channels?: Partial<Record<MeasureKey, ChannelEvaluationView[]>>;
+  /** 各测量项的单位，用于表格里数值后面追加后缀 */
+  units?: Partial<Record<MeasureKey, string>>;
   steps?: { step: string; success: boolean; message: string }[];
   notes?: string[];
   csvPath?: string | null;
@@ -50,6 +74,13 @@ function formatMeasurement(m: ChannelMeasurement): string {
   if (value === null || value === undefined) return '';
   if (!Number.isFinite(value)) return '';
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
+}
+
+/** 判定明细里的数值：缺测显示 `--`，否则最多 6 位小数并追加单位 */
+function formatEvaluationValue(value: number | null, unit: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '';
+  const text = String(Math.round(value * 1_000_000) / 1_000_000);
+  return unit ? `${text} ${unit}` : text;
 }
 
 /** GH3220 MCU UID 的前三个大端 u16 字段；原始字节同时保留供核对。 */
@@ -88,6 +119,7 @@ export const FactoryResultPanel: React.FC<{
   supportsUid: boolean;
   uidFormat: 'bytes' | 'gh3220-mcu-words';
 }> = ({ result, ns, supportsUid, uidFormat }) => {
+  const { token } = theme.useToken();
   const { t: tRoot } = useTranslation();
   const t = (key: string, options?: Record<string, unknown>) =>
     tRoot(key, { ns, defaultValue: key, ...options });
@@ -103,6 +135,65 @@ export const FactoryResultPanel: React.FC<{
       title: t('factory.colValue'),
       dataIndex: 'value',
       render: (value: string) => value || <Text type="secondary">--</Text>,
+    },
+  ];
+
+  /**
+   * 逐通道判定表：GH3036 与 GH3220 共用同一套列。
+   *
+   * 「阈值条件」列是产线排查"为什么判 FAIL"最直接的依据，
+   * 对齐 GH3036 既有的呈现方式，两芯片不再各写一套。
+   */
+  const evaluationColumns: ColumnsType<{
+    channel: number;
+    value: string;
+    threshold: string;
+    pass: boolean;
+  }> = [
+    {
+      title: t('factory.colChannel'),
+      dataIndex: 'channel',
+      width: 80,
+      render: (channel: number) => <Text code>CH{channel}</Text>,
+    },
+    {
+      title: t('factory.colValue'),
+      dataIndex: 'value',
+      width: 140,
+      render: (value: string, record) => (
+        <Text
+          style={{
+            color: record.pass ? token.colorText : token.colorError,
+            fontWeight: 500,
+          }}
+        >
+          {value || '--'}
+        </Text>
+      ),
+    },
+    {
+      title: t('factory.colCondition'),
+      dataIndex: 'threshold',
+      render: (display: string) => (
+        <Text code style={{ fontSize: 11 }}>
+          {display}
+        </Text>
+      ),
+    },
+    {
+      title: t('factory.colResult'),
+      dataIndex: 'pass',
+      width: 90,
+      render: (pass: boolean) =>
+        pass ? (
+          <Tag color="success" icon={<CheckCircleOutlined />}>
+            {t('factory.pass')}
+          </Tag>
+        ) : (
+          <Tag color="error" icon={<CloseCircleOutlined />}>
+            {t('factory.fail')}
+          </Tag>
+        ),
     },
   ];
 
@@ -212,6 +303,47 @@ export const FactoryResultPanel: React.FC<{
           })),
           ...MEASURE_KEYS.filter((key) => (result.measurements[key] ?? []).length > 0).map(
             (key) => {
+              const unit = result.units?.[key] ?? '';
+              const evaluations = result.channels?.[key];
+              // 有判定明细时用它（含阈值条件与逐通道 PASS/FAIL），否则退回通道数值
+              if (evaluations && evaluations.length > 0) {
+                const rows = evaluations.map((item) => ({
+                  channel: item.channelIndex,
+                  value: formatEvaluationValue(item.value, unit),
+                  threshold: item.thresholdDisplay,
+                  pass: item.pass,
+                }));
+                const failed = rows.filter((r) => !r.pass).length;
+                return {
+                  key: `measure-${key}`,
+                  label: (
+                    <Space size={8}>
+                      <Text strong>{key}</Text>
+                      {failed === 0 ? (
+                        <Tag color="success" icon={<CheckCircleOutlined />}>
+                          PASS
+                        </Tag>
+                      ) : (
+                        <Tag color="error" icon={<CloseCircleOutlined />}>
+                          FAIL · {failed}
+                        </Tag>
+                      )}
+                      <Text type="secondary">
+                        {rows.length - failed}/{rows.length} {t('factory.channelsWithData')}
+                      </Text>
+                    </Space>
+                  ),
+                  children: (
+                    <Table
+                      columns={evaluationColumns}
+                      dataSource={rows}
+                      rowKey="channel"
+                      size="small"
+                      pagination={false}
+                    />
+                  ),
+                };
+              }
               const data = (result.measurements[key] ?? []).map((m, index) => ({
                 channel: index,
                 value: formatMeasurement(m),

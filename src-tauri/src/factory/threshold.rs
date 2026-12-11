@@ -147,7 +147,7 @@ pub struct ChannelEvaluationResult {
 ///
 /// 与 GH3036 的同名结构保持字段一致，便于前端复用同一套结果面板；
 /// GH3220 的 driver 自行构造（不依赖 `TestItemConfig`）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TestEvaluationResult {
     pub test_name: String,
     pub enabled: bool,

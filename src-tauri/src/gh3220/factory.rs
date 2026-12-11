@@ -47,7 +47,7 @@ use crate::factory::ini::GhIniConfig;
 use crate::factory::ini_dir::{resolve_test_config, IniDirError};
 use crate::factory::measurement::{ChannelMeasurement, FactoryComputeMode};
 use crate::factory::plan::{plan_steps, FactoryStep, FACTORY_TEST_ITEMS};
-use crate::factory::result_csv::{self, FactoryResultColumns};
+use crate::factory::result_csv::{self, FactoryResultColumns, MptDiagnostics};
 use crate::factory::threshold::{
     ChannelRule, TestEvaluationResult, ThresholdConfig, ThresholdOperator,
 };
@@ -63,11 +63,43 @@ use super::types::function_name;
 /// 4 个测量测项（与 GH3036 同名）
 const MEASUREMENT_ITEMS: [&str; 4] = ["base_noise", "ppg_noise", "lpctr", "lplctr"];
 
-/// 每个测量步骤的采集窗口（毫秒），可通过 compute.timeout_ms 覆盖
-const DEFAULT_WINDOW_MS: u64 = 10_000;
+/// 噪声测项的采集窗口（毫秒）
+///
+/// 基准 3.0s：噪声统计需要 SKIP 100 + MAX 100 帧（100Hz → 2.0s），
+/// 3.0s 是厂商口径的采样时长。
+///
+/// **另加 1.0s 安全余量**：`collect()` 是定时长采集，3.0s 内在 100Hz 下**恰好**
+/// 只能收到 300 帧，而算法要求 skip 200 + min 100 = 300 帧 —— 零余量意味着
+/// 只要丢一帧或帧率略低于 100Hz，就会判「没有有效读数」。
+/// 多采 1s 不影响统计口径（算法只取尾部 `min_number` 帧），但能吸收抖动。
+const NOISE_WINDOW_MS: u64 = 3_000;
+
+/// 余量：保证窗口内帧数严格多于算法所需
+const WINDOW_SAFETY_MARGIN_MS: u64 = 1_000;
+
+/// CTR 测项的采集窗口（毫秒）
+///
+/// 基准 1.5s（厂商口径）：CTR 需要 20 + 100 = 120 帧（100Hz → 1.2s），
+/// 1.5s 已有 25% 余量，不再额外叠加。
+const CTR_WINDOW_MS: u64 = 1_500;
+
+/// 某测项的默认采集窗口；`app` 模式据此决定采样多久。
+///
+/// 以前所有测项统一 10s，既拖慢产线（一轮多等 24s），
+/// 又与固件侧口径不一致，导致 `app` / `mcu` 两种模式测出的数值不可比。
+fn default_window_ms(test_name: &str) -> u64 {
+    match test_name {
+        "base_noise" | "ppg_noise" => NOISE_WINDOW_MS + WINDOW_SAFETY_MARGIN_MS,
+        "lpctr" | "lplctr" => CTR_WINDOW_MS,
+        _ => NOISE_WINDOW_MS + WINDOW_SAFETY_MARGIN_MS,
+    }
+}
 
 /// `chip_init` 的默认通过条件（与 GH3036 一致的 0/1 语义）
 const CHIP_INIT_STATUS_OK: u16 = 1;
+
+/// 产测进度事件主题（与 `gh3036:factory_test_progress` 对齐）
+pub const FACTORY_PROGRESS_TOPIC: &str = "gh3220:factory_test_progress";
 
 /// 一轮产测的状态（与 GH3036 同名）
 #[derive(
@@ -93,6 +125,12 @@ pub struct Gh3220FactoryProgress {
     pub progress: f32,
     pub message: String,
 }
+
+/// 环境切换等待点的超时文案（也作为 `error_code` 写入结果）。
+///
+/// 之前的通用失败文案无法区分"操作员没点确认"和"测项真的失败"，
+/// 产线统计会把这两种情况混在一起。
+const ENVIRONMENT_SWITCH_TIMEOUT: &str = "等待切换测试环境超时（600s），未收到人工确认";
 
 /// 单步执行结果（与 GH3036 的 `FactoryTestStepResult` 同构）
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -139,6 +177,17 @@ pub struct Gh3220FactoryResult {
     pub steps: Vec<Gh3220StepResult>,
     /// 未实现/跳过的项说明（占位项在这里显式标注）
     pub notes: Vec<String>,
+    /// `mcu` 模式的诊断信息（固件返回的通道数、首个失败判定码、采样耗时）
+    ///
+    /// 由 `run_measurement_mcu` 累积，写结果 CSV 时追加为 `mpt_*` 列。
+    #[serde(default)]
+    pub mpt_diagnostics: MptDiagnostics,
+    /// 四项测量测项的逐通道判定明细（与 GH3036 的 `evaluationResult.test_results` 同构）
+    ///
+    /// 前端结果面板靠它显示「阈值条件 + 逐通道 PASS/FAIL」，
+    /// 缺了这段 GH3220 就只能显示通道数值。
+    #[serde(default)]
+    pub evaluation: Vec<TestEvaluationResult>,
 }
 
 impl Default for Gh3220FactoryResult {
@@ -159,6 +208,8 @@ impl Default for Gh3220FactoryResult {
             csv_path: None,
             steps: Vec::new(),
             notes: Vec::new(),
+            mpt_diagnostics: MptDiagnostics::default(),
+            evaluation: Vec::new(),
         }
     }
 }
@@ -461,7 +512,10 @@ impl Gh3220FactoryDriver {
                         timestamp: now_ms(),
                     });
                     // 已取消 → Stopped 而不是 Failed
-                    let cancelled = self.cancel.load(Ordering::SeqCst);
+                    // 已取消 → Stopped 而不是 Failed。判定看**这次失败本身**
+                    // 是否就是中止造成的，而不是只看标志位：操作员点了停止，
+                    // 同时某步因超时失败时，应记为 Failed 而不是人为中止。
+                    let cancelled = is_cancellation(&e);
                     result.overall_result = "FAIL".to_string();
                     self.set_state(
                         if cancelled {
@@ -479,11 +533,13 @@ impl Gh3220FactoryDriver {
 
             let failed = !step_result.success;
             let failure_message = step_result.message.clone();
+            // 中止归因：只有"中止导致的失败"才算 Stopped。
+            // 旧实现只看 `cancel` 标志，操作员点停止后同时发生的真实故障
+            // （超时/协议错）会被记成人为中止，产线统计就会把设备问题算到人头上。
+            let cancelled = is_cancellation(&failure_message);
             result.steps.push(step_result);
             if failed {
-                let cancelled = self.cancel.load(Ordering::SeqCst);
                 if cancelled {
-                    // 用户中止导致的「步骤未通过」，不算测项失败
                     result.overall_result = "FAIL".to_string();
                     self.set_state(
                         Gh3220FactoryStatus::Stopped,
@@ -895,7 +951,7 @@ impl Gh3220FactoryDriver {
                 });
             }
             if std::time::Instant::now() > deadline {
-                return Err("等待切换测试环境超时（600s）".to_string());
+                return Err(ENVIRONMENT_SWITCH_TIMEOUT.to_string());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -917,6 +973,11 @@ impl Gh3220FactoryDriver {
 
     /// 测量步骤：`app` 下发 ini → WORK_MODE → START → 采集 → STOP → 计算；
     /// `mcu` 直接逐项 `SET_ITEM` → 等待 → `GET_RESULT`。
+    ///
+    /// **契约**：`mcu` 模式**绝不读写 `config_dir` / ini**。固件按内置寄存器表
+    /// 索引（2..5）自行配置芯片，宿主再切一遍寄存器表只会覆盖固件配置。
+    /// 因此 mcu 分支必须在解析 ini 之前 return —— 这一条由
+    /// `mcu_never_reads_ini_config_dir` 测试守着。
     async fn run_measurement(
         &self,
         test_name: &str,
@@ -929,6 +990,7 @@ impl Gh3220FactoryDriver {
         result.compute_mode = compute_mode;
 
         if compute_mode == FactoryComputeMode::Mcu {
+            // ⚠️ 不触碰 config_dir，见文档注释
             return self
                 .run_measurement_mcu(test_name, config, result, session)
                 .await;
@@ -983,9 +1045,10 @@ impl Gh3220FactoryDriver {
         // 4) 采集（只收覆盖功能里的第一个，避免多功能的记录交错）
         let item = test_item(config, test_name);
         let compute = item.and_then(|i| i.compute.as_ref());
+        // 噪声 3.0s / CTR 1.5s，与固件 MPT 口径一致；YAML 的 compute.timeout_ms 可覆盖
         let window_ms = compute
             .and_then(|c| c.timeout_ms)
-            .unwrap_or(DEFAULT_WINDOW_MS);
+            .unwrap_or_else(|| default_window_ms(test_name));
         let frames = self
             .collect(test_name, window_ms, primary_function_id(func_mask))
             .await;
@@ -1040,12 +1103,16 @@ impl Gh3220FactoryDriver {
         })
     }
 
-    /// MCU 模式测量：固件自算，逐项 `SET_ITEM` → 等待 → `GET_RESULT`
+    /// `mcu` 模式测量：固件自算，逐项 `SET_ITEM` → 等空闲 → `GET_RESULT`
     ///
     /// 与 app 模式的根本区别：
-    /// - **不需要 ini**：寄存器表由固件按索引选择（2..5），不走 `0xA1` 下发路径
+    /// - **不读 ini、不碰 `config_dir`**：寄存器表由固件按索引（2..5）选择，
+    ///   因此 mcu 分支必须在解析 ini 之前 return（见 [`Self::run_measurement`]）
     /// - **不需要 START/STOP**：固件自己启动采样并计时（3.0s / 1.5s）
     /// - **数值由固件算好**：宿主直接拿 u16 数组，不做统计
+    ///
+    /// 单个测项的通信时序对齐参考脚本 `mpt_regress.run_item()`：
+    /// 失败原因按 [`MptItemError`] 细分，便于产线日志定位。
     ///
     /// 通道数以**固件返回的 `n` 为准**，不按 yaml 补齐 —— 固件的编译期通道数
     /// （如 `CONFIG_FACTORY_PPG_NOISE_NUM=24`）才是实际测到的通道。
@@ -1060,23 +1127,55 @@ impl Gh3220FactoryDriver {
             return Err(format!("{test_name}: 固件没有对应的产测项"));
         };
 
-        let mpt = session
-            .run_and_collect(item, &self.cancel)
+        let outcome = session
+            .run_item_tracked(item, &self.cancel)
             .await
-            .map_err(|e| format!("{test_name}: {e}"))?;
+            .map_err(|e| {
+                // 记录判定码，产线与 CSV 都能直接定位失败环节
+                result.notes.push(format!("{test_name}: {} {}", e.code().as_str(), e));
+                if result.mpt_diagnostics.error_code.is_empty() {
+                    result.mpt_diagnostics.error_code = e.code().as_str().to_string();
+                }
+                format!("{test_name}: {} {e}", e.code().as_str())
+            })?;
 
-        // 固件通道数与卡控配置不一致时记一条提示（不报错：固件为准）
+        // 契约不符（数量/归属）：本项数值照样落盘，但必须显式判失败。
+        // 真机 LPLCTR 会返回 n=0（固件问题），这里会显示 RESULT_COUNT_MISMATCH。
+        if let Some(problem) = &outcome.contract_error {
+            result.notes.push(format!(
+                "{test_name}: {} {}",
+                problem.code().as_str(),
+                problem
+            ));
+        }
+
         let configured = test_item(config, test_name).and_then(|i| i.channels);
         if let Some(expected) = configured {
-            if expected != mpt.values.len() {
+            if expected != outcome.result.values.len() {
                 result.notes.push(format!(
                     "{test_name}: 固件返回 {} 个通道，卡控配置写的是 {expected}（以固件为准）",
-                    mpt.values.len()
+                    outcome.result.values.len()
                 ));
             }
         }
 
-        let measurements: Vec<ChannelMeasurement> = mpt
+        // 累积诊断：通道数、首个失败判定码、累计采样耗时
+        {
+            let counts = &mut result.mpt_diagnostics.counts;
+            if !counts.is_empty() {
+                counts.push(';');
+            }
+            counts.push_str(&format!("{test_name}={}", outcome.result.values.len()));
+            result.mpt_diagnostics.sampling_ms += outcome.sampling_ms;
+            if result.mpt_diagnostics.error_code.is_empty() {
+                if let Some(problem) = &outcome.contract_error {
+                    result.mpt_diagnostics.error_code = problem.code().as_str().to_string();
+                }
+            }
+        }
+
+        let measurements: Vec<ChannelMeasurement> = outcome
+            .result
             .values
             .iter()
             .map(|v| ChannelMeasurement::from_device(*v))
@@ -1092,15 +1191,21 @@ impl Gh3220FactoryDriver {
             .map(ChannelMeasurement::evaluation_value)
             .collect();
 
-        let success = measured > 0;
+        // 契约不符 = 本项没有拿到完整结果 → 判失败（数值仍保留在 result 里供诊断）
+        let success = measured > 0 && outcome.contract_error.is_none();
+        let message = match (&outcome.contract_error, measured) {
+            (None, n) if n > 0 => format!(
+                "{n} 个通道（固件计算，MPT item {item}，采样 {}ms）",
+                outcome.sampling_ms
+            ),
+            (None, _) => format!("固件未返回通道数据（MPT item {item}）"),
+            (Some(problem), _) => format!("{} {problem}", problem.code().as_str()),
+        };
+
         Ok(Gh3220StepResult {
             step: test_name.to_string(),
             success,
-            message: if success {
-                format!("{measured} 个通道（固件计算，MPT item {item}）")
-            } else {
-                format!("固件未返回通道数据（MPT item {item}）")
-            },
+            message,
             data,
             timestamp: now_ms(),
         })
@@ -1130,6 +1235,10 @@ impl Gh3220FactoryDriver {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
+        // 窗口结束时先把解码任务里不足一批的帧冲刷进采集器，再摘 sink。
+        // 否则末尾几十帧会被丢在批次缓冲里 —— 噪声算法恰好卡帧数，
+        // 少几十帧就可能从「有读数」变成「没有有效读数」。
+        self.manager.flush_pending_records().await;
         self.manager.set_factory_frame_sink(None);
         let collector = sink.lock().unwrap_or_else(|e| e.into_inner()).take();
         match collector {
@@ -1148,12 +1257,33 @@ impl Gh3220FactoryDriver {
         }
     }
 
+    /// 把进度变化推给前端。
+    ///
+    /// 前端原先靠 500ms 轮询 `factory_test_status` 猜进度，既慢又浪费；
+    /// 与 GH3036 的 `gh3036:factory_test_progress` 对齐后，状态一变化就推送。
+    ///
+    /// 轮询接口仍然保留（页面刚挂载时用它同步一次、作为事件丢失的兜底），
+    /// 两者幂等，不会互相干扰。
+    fn publish_progress(&self, progress: &Gh3220FactoryProgress) {
+        self.manager
+            .event_bus()
+            .publish_typed(FACTORY_PROGRESS_TOPIC, progress);
+    }
+
     fn set_state(&self, status: Gh3220FactoryStatus, step: &str, progress: f32, message: &str) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.status = status;
         state.current_step = step.to_string();
         state.progress = progress;
         state.message = message.to_string();
+        let snapshot = Gh3220FactoryProgress {
+            status: state.status,
+            current_step: state.current_step.clone(),
+            progress: state.progress,
+            message: state.message.clone(),
+        };
+        drop(state);
+        self.publish_progress(&snapshot);
     }
 }
 
@@ -1203,24 +1333,38 @@ fn primary_function_id(func_mask: u32) -> Option<u8> {
     Some(index)
 }
 
+/// 功能号 → 功能位掩码
+///
+/// 与固件 `gh3x2x_function.h` 一一对应：`mask = 1 << GH3X2X_FUNC_OFFSET_*`，
+/// 共 `GH3X2X_FUNC_OFFSET_MAX = 20` 位。这里显式列出全部 20 个 id，
+/// 而不是依赖位运算兜底 —— 缺项会让 `run_chip_init` 的「已开启功能」列表漏项，
+/// 而漏项在产线日志里很难被发现。
 fn function_bit(function_id: u8) -> u32 {
     match function_id {
-        0 => 0x0001,
-        1 => 0x0002,
-        2 => 0x0004,
-        3 => 0x0008,
-        4 => 0x0010,
-        5 => 0x0020,
-        6 => 0x0040,
-        7 => 0x0080,
-        8 => 0x0100,
-        9 => 0x0200,
-        10 => 0x0400,
-        11 => 0x0800,
-        12 => 0x1000,
-        15 => 0x8000,
+        0 => 0x0000_0001,
+        1 => 0x0000_0002,
+        2 => 0x0000_0004,
+        3 => 0x0000_0008,
+        4 => 0x0000_0010,
+        5 => 0x0000_0020,
+        6 => 0x0000_0040,
+        7 => 0x0000_0080,
+        8 => 0x0000_0100,
+        9 => 0x0000_0200,
+        10 => 0x0000_0400,
+        11 => 0x0000_0800,
+        12 => 0x0000_1000,
+        // TEST1 / TEST2：固件产测采样 `health_start_event_send(TEST1/TEST2)` 的位
+        13 => 0x0000_2000,
+        14 => 0x0000_4000,
+        15 => 0x0000_8000,
+        // RS0..RS2：固件保留位（头文件无语义注释），仍按位序号参与展示
+        16 => 0x0001_0000,
+        17 => 0x0002_0000,
+        18 => 0x0004_0000,
         19 => 0x0008_0000,
-        other => 1u32 << (other % 32),
+        // 超出固件定义范围：按位序号推导，不做 `% 32` 回绕（回绕会把 32 映射成 1）
+        other => 1u32.checked_shl(other as u32).unwrap_or(0),
     }
 }
 
@@ -1233,7 +1377,7 @@ fn error_code_for(step: FactoryStep) -> &'static str {
         FactoryStep::PpgNoise => "PPG_NOISE_FAILED",
         FactoryStep::Lpctr => "LPCTR_FAILED",
         FactoryStep::Lplctr => "LPLCTR_FAILED",
-        FactoryStep::EnvironmentSwitch => "ENVIRONMENT_SWITCH_FAILED",
+        FactoryStep::EnvironmentSwitch => "ENVIRONMENT_SWITCH_TIMEOUT",
         FactoryStep::Prepare => "PREPARE_FAILED",
         FactoryStep::Cleanup => "CLEANUP_FAILED",
         FactoryStep::Idle | FactoryStep::Completed => "UNKNOWN",
@@ -1241,10 +1385,15 @@ fn error_code_for(step: FactoryStep) -> &'static str {
 }
 
 /// 全部测项跑完后统一判定（与 GH3036 的阈值语义一致）
+///
+/// 判定结果不再丢弃：逐通道明细要回传给前端结果面板，
+/// 否则 GH3220 只能显示通道数值，用户看不到「哪个通道、按什么条件判的 FAIL」
+/// （GH3036 侧一直有这份明细，两芯片展示才对得上）。
 fn evaluate_all(config: &FactoryThresholdConfig, result: &mut Gh3220FactoryResult) {
     let mut all_pass = result.chip_init_status == CHIP_INIT_STATUS_OK
         && result.steps.iter().all(|step| step.success);
 
+    let mut evaluations: Vec<TestEvaluationResult> = Vec::new();
     for test in MEASUREMENT_ITEMS {
         let Some(item) = test_item(config, test) else {
             continue;
@@ -1260,6 +1409,7 @@ fn evaluate_all(config: &FactoryThresholdConfig, result: &mut Gh3220FactoryResul
 
         let mut evaluation = TestEvaluationResult::new(test);
         evaluation.unit = item.unit.clone();
+        evaluation.description = item.description.clone();
         evaluate_measurements(
             &mut evaluation,
             &values,
@@ -1267,8 +1417,10 @@ fn evaluate_all(config: &FactoryThresholdConfig, result: &mut Gh3220FactoryResul
             item.channel_rules.as_deref(),
         );
         all_pass &= evaluation.pass;
+        evaluations.push(evaluation);
     }
 
+    result.evaluation = evaluations;
     result.overall_result = if all_pass { "PASS" } else { "FAIL" }.to_string();
 }
 
@@ -1376,18 +1528,35 @@ pub fn write_result_csv_to(root: &Path, result: &Gh3220FactoryResult) -> std::io
         .has_headers(!exists)
         .from_writer(file);
 
-    if !exists {
-        writer.write_record(result_csv::headers())?;
+    // `mcu` 模式追加 MPT 诊断列；`app` 模式保持 GH3036 的 108 列布局不变。
+    let diagnostics = (result.compute_mode == FactoryComputeMode::Mcu)
+        .then_some(&result.mpt_diagnostics);
+    let mut header_row = result_csv::headers();
+    if diagnostics.is_some() {
+        header_row.extend(result_csv::mpt_headers().iter().map(|h| h.to_string()));
     }
-    writer.write_record(result_csv::build_row(
+
+    if !exists {
+        writer.write_record(header_row)?;
+    }
+    let row = result_csv::build_row(
         result.timestamp,
         &result.overall_result,
         &result.error_code,
         &result.device_info,
         &result.to_columns(),
-    ))?;
+    );
+    writer.write_record(result_csv::append_mpt_columns(row, diagnostics))?;
     writer.flush()?;
     Ok(path)
+}
+
+/// 这次失败是不是"中止"造成的？
+///
+/// 不看 `cancel` 标志，只看失败内容：中止路径会显式产出"已中止"/"用户中止"。
+/// 这样"操作员点了停止 + 同时发生超时"会被正确归为 Failed。
+fn is_cancellation(message: &str) -> bool {
+    message.contains("已中止") || message.contains("用户中止")
 }
 
 fn now_ms() -> u64 {
@@ -1463,6 +1632,53 @@ mod tests {
             notes[0]
         );
     }
+
+    /// `compute_mode: mcu` 的配置头，与 [`COMMON_TEST_BODY`] 拼接
+    const MCU_YAML_HEADER: &str = "project: \"GH3220\"\nversion: \"1.0\"\nchip: gh3220\ncompute_mode: mcu\ntests:\n";
+
+    /// 六项测项的公共定义（缩进两格，接在 `tests:` 之后）
+    const COMMON_TEST_BODY: &str = r#"
+  chip_init:
+    enabled: true
+    mode: 1
+    channels: 1
+    unit: status
+    global_threshold:
+      operator: eq
+      value: 1
+  chip_uid:
+    enabled: true
+    mode: 2
+  base_noise:
+    enabled: true
+    mode: 4
+    channels: 4
+    unit: "uV"
+    global_threshold:
+      operator: "lt"
+      value: 100
+  ppg_noise:
+    enabled: true
+    mode: 8
+    channels: 24
+    global_threshold:
+      operator: "lt"
+      value: 200
+  lpctr:
+    enabled: true
+    mode: 16
+    channels: 24
+    global_threshold:
+      operator: "range"
+      range: [0, 1000]
+  lplctr:
+    enabled: true
+    mode: 32
+    channels: 24
+    global_threshold:
+      operator: "range"
+      range: [0, 2000]
+"#;
 
     fn yaml() -> &'static str {
         r#"
@@ -1607,6 +1823,137 @@ tests:
         assert_eq!(path.parent().unwrap(), Path::new("D:/data").join("factory"));
     }
 
+    /// 功能位必须与固件 `1 << GH3X2X_FUNC_OFFSET_*` 逐位一致（0..19）。
+    /// 这是 `chip_init` 的「已开启功能」列表与功能掩码解析的共同前提。
+    #[test]
+    fn function_bit_covers_all_20_offsets() {
+        for id in 0u8..=19 {
+            assert_eq!(function_bit(id), 1u32 << id, "功能号 {id} 的掩码应为 1<<{id}");
+        }
+        // 超出固件的位（>=32）不回绕成 1，而是返回 0
+        assert_eq!(function_bit(32), 0);
+        assert_ne!(function_bit(32), 1, "不能回绕成 bit0");
+    }
+
+    /// 随安装包发布的 GH3220 配置必须能通过校验。
+    ///
+    /// 这条测试直接读 `src-tauri/config/factory/factory_config_GH3220.yaml`，
+    /// 保证「随包发布」与「能跑」是同一份文件 —— 否则模板会悄悄腐化。
+    ///
+    /// 该目录同时是 `tauri.conf.json` 的资源源与安装后的 `<exe>/config/factory/`，
+    /// 三者一致才不会出现「包里带了、用户却找不到」。
+    #[test]
+    fn shipped_config_yaml_validates() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("config")
+            .join("factory")
+            .join("factory_config_GH3220.yaml");
+        assert!(path.is_file(), "随包发布的配置不存在: {}", path.display());
+
+        // mcu 模式：不需要 config_dir
+        let report = Gh3220FactoryDriver::validate(&path, None);
+        assert!(
+            report.errors.is_empty(),
+            "随包配置校验失败: {:?}",
+            report.errors
+        );
+        assert_eq!(report.project.as_deref(), Some("GH3220"));
+        assert_eq!(report.compute_mode, FactoryComputeMode::Mcu);
+        assert_eq!(report.enabled_tests, 6, "六项应全部启用");
+
+        // 通道数必须与固件契约一致（否则每轮都会记 RESULT_COUNT_MISMATCH）
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = FactoryThresholdConfig::from_yaml(&text).unwrap();
+        for (name, expected) in [
+            ("chip_init", 1),
+            ("chip_uid", 16),
+            ("base_noise", 4),
+            ("ppg_noise", 24),
+            ("lpctr", 24),
+            ("lplctr", 24),
+        ] {
+            let item = match name {
+                "chip_init" => config.tests.chip_init.as_ref(),
+                "chip_uid" => config.tests.chip_uid.as_ref(),
+                "base_noise" => config.tests.base_noise.as_ref(),
+                "ppg_noise" => config.tests.ppg_noise.as_ref(),
+                "lpctr" => config.tests.lpctr.as_ref(),
+                _ => config.tests.lplctr.as_ref(),
+            }
+            .unwrap_or_else(|| panic!("{name} 未配置"));
+            assert_eq!(
+                item.channels,
+                Some(expected),
+                "{name} 的 channels 应与固件契约 {expected} 一致"
+            );
+        }
+    }
+
+    /// 采集窗口：噪声 3.0s + 1.0s 余量、CTR 1.5s。
+    ///
+    /// 基准时长来自厂商口径（与固件 MPT 一致）；噪声额外加 1s 是因为
+    /// 3.0s 内 @100Hz 恰好只有 300 帧，而算法要求整整 300 帧 —— 零余量会误判。
+    #[test]
+    fn default_windows_match_firmware_mpt_durations() {
+        assert_eq!(NOISE_WINDOW_MS, 3_000, "噪声基准时长应为厂商口径 3.0s");
+        assert_eq!(CTR_WINDOW_MS, 1_500, "CTR 基准时长应为厂商口径 1.5s");
+        assert_eq!(default_window_ms("base_noise"), 4_000);
+        assert_eq!(default_window_ms("ppg_noise"), 4_000);
+        assert_eq!(default_window_ms("lpctr"), 1_500);
+        assert_eq!(default_window_ms("lplctr"), 1_500);
+    }
+
+    /// 窗口必须**严格多于**算法所需帧数（不能恰好相等）。
+    ///
+    /// 噪声要 `skip 200 + min 100 = 300` 帧。按 100 Hz 换算，3.0s 正好 300 帧 ——
+    /// 丢一帧就失败。这条测试要求窗口至少留出 100ms 的冗余。
+    #[test]
+    fn windows_leave_margin_over_the_frames_the_algorithm_needs() {
+        use crate::gh3036::factory_compute::CollectionSpec;
+
+        const MIN_MARGIN_MS: u64 = 100;
+        for test_name in ["base_noise", "ppg_noise", "lpctr", "lplctr"] {
+            let spec = CollectionSpec::resolve(None, test_name);
+            let needed = spec.skip_number + spec.min_number;
+            let needed_ms = (needed as f64 / spec.sample_rate_hz * 1000.0).ceil() as u64;
+            let window = default_window_ms(test_name);
+            assert!(
+                window >= needed_ms + MIN_MARGIN_MS,
+                "{test_name}: 窗口 {window}ms 对所需 {needed_ms}ms（{needed} 帧 @ {}Hz）余量不足 {MIN_MARGIN_MS}ms",
+                spec.sample_rate_hz
+            );
+        }
+    }
+
+    /// 随安装包发布的 YAML 不得用 `compute.timeout_ms` 覆盖掉内置窗口，
+    /// 否则 3.0s / 1.5s 会被悄悄改回去。
+    #[test]
+    fn shipped_yaml_does_not_override_windows() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("config")
+            .join("factory")
+            .join("factory_config_GH3220.yaml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = FactoryThresholdConfig::from_yaml(&text).unwrap();
+
+        for (name, item) in [
+            ("base_noise", config.tests.base_noise.as_ref()),
+            ("ppg_noise", config.tests.ppg_noise.as_ref()),
+            ("lpctr", config.tests.lpctr.as_ref()),
+            ("lplctr", config.tests.lplctr.as_ref()),
+        ] {
+            let timeout = item
+                .and_then(|i| i.compute.as_ref())
+                .and_then(|c| c.timeout_ms);
+            assert_eq!(
+                timeout,
+                None,
+                "{name} 不应在 YAML 里覆盖 timeout_ms，应使用内置的 {}ms",
+                default_window_ms(name)
+            );
+        }
+    }
+
     #[test]
     fn error_codes_are_distinct_per_step() {
         let codes = [
@@ -1624,6 +1971,76 @@ tests:
     fn validate_reports_missing_config_dir() {
         let report = Gh3220FactoryDriver::validate(Path::new("Z:/nope.yaml"), None);
         assert!(!report.errors.is_empty());
+    }
+
+    /// **契约**：`mcu` 模式不得要求 ini 目录，也不得因目录缺失而报错。
+    ///
+    /// 固件按内置寄存器表（索引 2..5）自行配置芯片，宿主再下发 ini
+    /// 只会覆盖固件配置。这条测试锁住「mcu 分支在解析 ini 之前 return」。
+    #[test]
+    fn mcu_validate_does_not_require_ini_dir() {
+        let yaml = format!("{}{}", MCU_YAML_HEADER, COMMON_TEST_BODY);
+        let dir = std::env::temp_dir().join(format!(
+            "combridge-mpt-config-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("factory_config_GH3220.yaml");
+        std::fs::write(&path, yaml).unwrap();
+
+        // 完全不给 config_dir：mcu 必须通过校验
+        let report = Gh3220FactoryDriver::validate(&path, None);
+        assert!(
+            !report.errors.iter().any(|e| e.contains("测试配置目录")),
+            "mcu 模式不应要求测试配置目录: {:?}",
+            report.errors
+        );
+        assert_eq!(report.compute_mode, FactoryComputeMode::Mcu);
+        // 也不应该去解析 ini
+        assert!(report.resolved_files.iter().any(|f| f.contains("mcu")));
+
+        // 给一个**不存在**的目录同样不能报错
+        let missing = dir.join("does-not-exist");
+        let report = Gh3220FactoryDriver::validate(&path, Some(&missing));
+        assert!(
+            report.errors.is_empty(),
+            "mcu 模式不读 ini，不存在目录也应通过: {:?}",
+            report.errors
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CSV 诊断列：mcu 追加 3 列，app 保持 108 列不变
+    #[test]
+    fn mpt_csv_columns_are_optional_and_append_only() {
+        assert_eq!(result_csv::mpt_headers().len(), 3);
+        let base = result_csv::headers();
+        assert_eq!(base.len(), 8 + 4 + 32 * 3, "GH3036 108 列不得改变");
+
+        let row = result_csv::build_row(1_700_000_000_000, "PASS", "", "dev", &Default::default());
+        assert_eq!(row.len(), base.len());
+
+        // app：不追加
+        assert_eq!(
+            result_csv::append_mpt_columns(row.clone(), None).len(),
+            base.len()
+        );
+
+        // mcu：追加 3 列且与表头对齐
+        let diag = MptDiagnostics {
+            counts: "base_noise=4;ppg_noise=24".to_string(),
+            error_code: "RESULT_COUNT_MISMATCH".to_string(),
+            sampling_ms: 1234,
+        };
+        let extended = result_csv::append_mpt_columns(row, Some(&diag));
+        assert_eq!(extended.len(), base.len() + result_csv::mpt_headers().len());
+        assert_eq!(&extended[base.len()..], &[
+            "base_noise=4;ppg_noise=24".to_string(),
+            "RESULT_COUNT_MISMATCH".to_string(),
+            "1234".to_string()
+        ]);
     }
 
     /// 写盘失败必须判 FAIL：产线里「PASS 但没落盘」等于记录永久丢失。

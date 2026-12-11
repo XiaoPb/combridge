@@ -34,6 +34,22 @@ pub struct FactoryResultColumns {
     pub lplctr: Vec<ChannelMeasurement>,
 }
 
+/// `compute_mode=mcu` 时的诊断列（追加在既有列之后，不改变 GH3036 布局）
+///
+/// 这些字段回答的是产线最常问的三个问题：**固件给没给**（`n`）、
+/// **通信花了多久**（`polls` / `sampling_ms`）、**失败在哪一环**（`mpt_error`）。
+/// 之前这些信息只在日志里，事后无法追溯。
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MptDiagnostics {
+    /// 各测项的固件返回通道数，形如 `base_noise=4;ppg_noise=24`
+    pub counts: String,
+    /// 首个失败的判定码（`RESULT_COUNT_MISMATCH` 等），全部成功时为空
+    pub error_code: String,
+    /// 采样阶段累计耗时（毫秒）
+    pub sampling_ms: u64,
+}
+
 /// 生成表头
 pub fn headers() -> Vec<String> {
     let mut headers: Vec<String> = vec![
@@ -58,6 +74,11 @@ pub fn headers() -> Vec<String> {
     }
 
     headers
+}
+
+/// MPT 诊断列的表头（追加在 [`headers()`] 之后）
+pub fn mpt_headers() -> [&'static str; 3] {
+    ["mpt_counts", "mpt_error", "mpt_sampling_ms"]
 }
 
 /// 生成数据行（列顺序必须与 [`headers`] 对齐）
@@ -105,6 +126,29 @@ pub fn build_row(
     }
 
     row
+}
+
+/// 在既有行末尾追加 MPT 诊断列（与 [`mpt_headers()`] 对齐）。
+///
+/// 单独成函数而不是塞进 [`build_row`]：GH3036 的 CSV 布局必须保持 108 列不变，
+/// 只有调用方明确要诊断时才追加。
+pub fn append_mpt_columns(
+    mut row: Vec<String>,
+    diagnostics: Option<&MptDiagnostics>,
+) -> Vec<String> {
+    match diagnostics {
+        None => row,
+        Some(diag) => {
+            row.push(diag.counts.clone());
+            row.push(diag.error_code.clone());
+            row.push(if diag.sampling_ms == 0 {
+                String::new()
+            } else {
+                diag.sampling_ms.to_string()
+            });
+            row
+        }
+    }
 }
 
 /// 补齐到 `max_count` 列，缺失写空串
@@ -236,7 +280,13 @@ mod tests {
     #[test]
     fn datetime_is_formatted_like_gh3036() {
         // 与改动前的 chrono 格式化一致
-        let row = build_row(1700000000123, "PASS", "", "", &FactoryResultColumns::default());
+        let row = build_row(
+            1700000000123,
+            "PASS",
+            "",
+            "",
+            &FactoryResultColumns::default(),
+        );
         assert_eq!(row[1].len(), 19, "YYYY-MM-DD HH:MM:SS");
     }
 }

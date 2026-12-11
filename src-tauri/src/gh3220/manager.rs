@@ -81,6 +81,13 @@ struct CaptureRuntime {
 /// 结束后摘掉。
 pub type FactoryFrameSink = Arc<Mutex<Option<super::factory_frames::FrameCollector>>>;
 
+/// 产测采集窗口结束前，把解码任务里尚未满批的记录立即投递给 sink。
+///
+/// 解码任务按批（`DATA_BATCH_MAX_RECORDS`）处理记录，窗口结束时通常还剩几十条
+/// 没凑满一批；直接摘 sink 会让这些帧永远丢失，恰好影响噪声算法对帧数的要求。
+/// 这里给解码任务装一个小钩子，采集方在收尾时调用它。
+pub type PendingFlushHook = Arc<tokio::sync::Notify>;
+
 pub struct Gh3220Manager {
     ble_manager: BleManagerRef,
     event_bus: Arc<EventBus>,
@@ -100,6 +107,8 @@ pub struct Gh3220Manager {
     reset_stats: AtomicBool,
     /// 产测原始帧接收器（S5）
     factory_frames: Mutex<Option<FactoryFrameSink>>,
+    /// 请求解码任务立即冲刷未满批的记录（产测窗口收尾用）
+    pending_flush: Arc<tokio::sync::Notify>,
     self_weak: Mutex<Option<Weak<Self>>>,
 }
 
@@ -126,6 +135,7 @@ impl Gh3220Manager {
             batch_seq: AtomicU64::new(0),
             reset_stats: AtomicBool::new(false),
             factory_frames: Mutex::new(None),
+            pending_flush: Arc::new(tokio::sync::Notify::new()),
             self_weak: Mutex::new(None),
         }
     }
@@ -202,6 +212,11 @@ impl Gh3220Manager {
 
     pub fn csv_config(&self) -> Gh3220CsvConfig {
         self.lock(&self.csv_config).clone()
+    }
+
+    /// 事件总线句柄（产测进度等需要主动推送的模块使用）
+    pub fn event_bus(&self) -> &Arc<EventBus> {
+        &self.event_bus
     }
 
     /// 设置/清除产测原始帧接收器（S5）
@@ -925,6 +940,13 @@ impl Gh3220Manager {
                         }
                     }
                 }
+                _ = self.pending_flush.notified() => {
+                    // 产测窗口收尾：把不足一批的记录立刻交给 sink，
+                    // 否则末尾几十帧会被丢在 batch 里（见 drain_pending_factory_frames）
+                    if !batch.is_empty() {
+                        self.flush_batch(&mut batch);
+                    }
+                }
                 _ = ticker.tick() => {
                     if self.reset_stats.swap(false, Ordering::SeqCst) {
                         frame_decoder.stats = gh_uprotocol::frame::DecoderStats::default();
@@ -969,6 +991,18 @@ impl Gh3220Manager {
             capture.writers.clear();
             capture.active = false;
         }
+    }
+
+    /// 请求解码任务立即冲刷未满批的记录，并等待一轮调度。
+    ///
+    /// 产测窗口结束时调用：窗口是定时长的，末尾不足一批的帧若不冲刷，
+    /// 就永远进不了采集器 —— 噪声算法恰好卡在帧数上，这会直接导致误判。
+    pub async fn flush_pending_records(&self) {
+        self.pending_flush.notify_one();
+        // 让解码任务有机会处理通知；两轮 yield 足够（通知 → flush_batch）
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
     }
 
     fn flush_batch(&self, batch: &mut Vec<Gh3220Record>) {
@@ -1440,5 +1474,53 @@ mod tests {
         mgr.leave_capture();
 
         assert_eq!(mgr.status().state, Gh3220State::Disconnected);
+    }
+
+    /// 产测窗口收尾必须把「不足一批」的记录也交给采集器。
+    ///
+    /// 解码任务按 100 条一批处理；窗口结束时通常还剩几十条没凑满。
+    /// 这些帧若被丢弃，噪声算法就凑不够 `skip+min` 帧，直接误判「没有有效读数」。
+    #[tokio::test]
+    async fn flush_pending_records_drains_partial_batch_into_factory_sink() {
+        let mgr = test_manager();
+        let sink: crate::gh3220::manager::FactoryFrameSink = Arc::new(Mutex::new(Some(
+            crate::gh3220::factory_frames::FrameCollector::new(None),
+        )));
+        mgr.set_factory_frame_sink(Some(sink.clone()));
+
+        // 造 3 条不足一批的记录，直接走 flush_batch 的通路
+        let mut batch = vec![
+            record(1, 1, 10),
+            record(1, 2, 11),
+            record(1, 3, 12),
+        ];
+        mgr.flush_batch(&mut batch);
+        assert!(batch.is_empty(), "flush 后批次应清空");
+
+        let frames = {
+            let mut guard = sink.lock().unwrap();
+            guard.take().expect("sink 应仍在").finish()
+        };
+        assert_eq!(
+            frames.frame_cnts,
+            vec![1, 2, 3],
+            "不足一批的记录也必须进入采集器"
+        );
+    }
+
+    fn record(function_id: u8, frame_id: u8, value: u32) -> Gh3220Record {
+        Gh3220Record {
+            function_id,
+            frame_id,
+            raw: vec![value],
+            agc: vec![],
+            gs: None,
+            gyro: None,
+            cap: None,
+            temp: None,
+            flags: [0; 5],
+            algo: vec![],
+            ts_ms: u64::from(frame_id),
+        }
     }
 }

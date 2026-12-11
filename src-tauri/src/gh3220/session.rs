@@ -58,11 +58,20 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
+/// MPT 恢复命令：即使存在未确认请求，也允许发出。
+///
+/// 这两条命令的目的**就是**把设备从"上一轮没做完"的状态里拉回来，
+/// 所以它们必须绕过 `abandoned` 闸门，否则中止路径永远断在这里。
+///
+/// 载荷判定必须严格：
+/// - `0x82 STOP_ITEM` 接受 `[0x00]`（固件要求的占位字节）与 `[]`（旧实现的探测回退），
+///   其它长度一律拒绝；
+/// - `0x10 WORK_MODE` **只**接受 `[WORK_MODE_EXIT]`。5 字节的 SDK 格式
+///   `[mode, func_mask(4B)]` 首字节也可能是 `0x03`，但它会顺带改功能位，绝不能在
+///   恢复路径里放行（那是全仓库影响面最大的命令）。
 fn is_mpt_recovery(cmd: u8, payload: &[u8]) -> bool {
-    (cmd == mpt::STOP_ITEM && payload.is_empty())
-        || (cmd == command::WORK_MODE
-            && matches!(payload.len(), 1 | 5)
-            && payload[0] == mpt::WORK_MODE_EXIT)
+    (cmd == mpt::STOP_ITEM && (payload.is_empty() || payload == [0x00]))
+        || (cmd == command::WORK_MODE && payload == [mpt::WORK_MODE_EXIT])
 }
 
 impl Session {
@@ -188,5 +197,44 @@ impl Session {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pending = None;
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    /// 0x82 必须带占位字节（真机固件丢弃 `len==0` 帧），旧写法 `[]` 保留兼容。
+    #[test]
+    fn stop_item_recovery_accepts_placeholder_and_legacy_empty() {
+        assert!(is_mpt_recovery(mpt::STOP_ITEM, &[0x00]));
+        assert!(is_mpt_recovery(mpt::STOP_ITEM, &[]));
+        // 其它载荷不是 STOP_ITEM 的合法形态
+        assert!(!is_mpt_recovery(mpt::STOP_ITEM, &[0x00, 0x00]));
+        assert!(!is_mpt_recovery(mpt::STOP_ITEM, &[0x01]));
+    }
+
+    /// 退产测只认 1 字节 `[0x03]`：5 字节 SDK 格式首字节同为 0x03，
+    /// 但它会连带改写功能位，绝不能在恢复闸门里放行。
+    #[test]
+    fn work_mode_recovery_only_accepts_single_byte_exit() {
+        assert!(is_mpt_recovery(command::WORK_MODE, &[mpt::WORK_MODE_EXIT]));
+        assert!(!is_mpt_recovery(
+            command::WORK_MODE,
+            &[mpt::WORK_MODE_EXIT, 0x00, 0x00, 0x00, 0x00]
+        ));
+        // 进产测（0x07）不是恢复命令
+        assert!(!is_mpt_recovery(
+            command::WORK_MODE,
+            &[mpt::WORK_MODE_ENTER]
+        ));
+    }
+
+    /// 普通命令不能被当作恢复命令放行
+    #[test]
+    fn regular_commands_are_not_recovery() {
+        assert!(!is_mpt_recovery(mpt::GET_RESULT, &[0x00]));
+        assert!(!is_mpt_recovery(mpt::GET_STATUS, &[0x00]));
+        assert!(!is_mpt_recovery(mpt::SET_ITEM, &[0x02]));
     }
 }

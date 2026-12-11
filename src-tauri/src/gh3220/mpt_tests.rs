@@ -110,25 +110,54 @@ async fn set_and_stop_reject_malformed_or_negative_acks() {
 
 #[tokio::test]
 async fn result_requires_complete_contract_count_for_every_item() {
+    // 宽松解析：任何自洽的 `[item][n][n×u16]` 都能读出来（数量问题交给契约校验）
     for (item, count) in [(0, 1usize), (1, 16), (2, 4), (3, 24), (4, 24), (5, 24)] {
         for actual in [0, count - 1, count + 1] {
             let d = device(move |_| Some(result_payload(item, actual))).await;
-            assert!(
-                MptSession::new(&d.manager).get_result().await.is_err(),
-                "item {item} count {actual}"
-            );
+            let parsed = MptSession::new(&d.manager).get_result().await;
+            assert!(parsed.is_ok(), "item {item} count {actual} 应能解析");
+            // 但契约校验必须拒绝
+            let result = parsed.unwrap();
+            if actual == count {
+                assert!(MptSession::validate_contract(item, &result).is_ok());
+            } else {
+                assert!(
+                    matches!(
+                        MptSession::validate_contract(item, &result),
+                        Err(MptItemError::ResultCountMismatch { .. })
+                    ),
+                    "item {item} count {actual} 应报数量不符"
+                );
+            }
         }
-        let d = device(move |_| Some(result_payload(item, count))).await;
-        assert_eq!(
-            MptSession::new(&d.manager)
-                .get_result()
-                .await
-                .unwrap()
-                .values
-                .len(),
-            count
-        );
     }
+}
+
+/// 真机 LPLCTR 会返回 `n=0`：必须能区分出「数量不符」而不是「协议错误」。
+#[tokio::test]
+async fn zero_count_result_is_count_mismatch_not_protocol_error() {
+    let d = device(|_| Some(result_payload(mpt::item::LPLCTR, 0))).await;
+    let result = MptSession::new(&d.manager).get_result().await.unwrap();
+    assert_eq!(result.item, mpt::item::LPLCTR);
+    assert!(result.values.is_empty());
+    match MptSession::validate_contract(mpt::item::LPLCTR, &result) {
+        Err(MptItemError::ResultCountMismatch { expected, actual }) => {
+            assert_eq!((expected, actual), (24, 0));
+        }
+        other => panic!("应报数量不符，实际 {other:?}"),
+    }
+}
+
+/// `item=0xFF` 且 `n>0`：旧实现报「包含多余字节」，现在按「未发布」处理。
+#[tokio::test]
+async fn unpublished_result_with_payload_is_not_a_protocol_error() {
+    let d = device(|_| Some(result_payload(mpt::item::NONE, 4))).await;
+    let result = MptSession::new(&d.manager).get_result().await.unwrap();
+    assert_eq!(result.item, mpt::item::NONE);
+    assert!(matches!(
+        MptSession::validate_contract(mpt::item::BASE_NOISE, &result),
+        Err(MptItemError::ResultUnpublished)
+    ));
 }
 
 #[tokio::test]
@@ -260,11 +289,18 @@ async fn unpublished_result_retries_but_other_item_is_never_accepted() {
     assert_eq!(result.item, 0);
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
 
+    // 其它测项的结果可以读出来，但**绝不能归入本项** —— 由契约校验拒绝。
+    // （解析层现在保持宽松：`0xFF, n>0` 这类真实回包不再被当成协议错误。）
     let d = device(|_| Some(result_payload(1, 16))).await;
-    assert!(MptSession::new(&d.manager)
+    let other = MptSession::new(&d.manager)
         .wait_for_result(0, &cancel, Instant::now() + Duration::from_millis(500))
         .await
-        .is_err());
+        .unwrap();
+    assert_eq!(other.item, 1);
+    assert!(matches!(
+        MptSession::validate_contract(0, &other),
+        Err(MptItemError::ResultItemMismatch { got: 1 })
+    ));
 }
 
 #[tokio::test]
@@ -409,8 +445,11 @@ async fn cancelled_inflight_query_still_allows_stop_and_exit_recovery() {
         .expect("uncertain query must still permit different-command EXIT recovery");
 }
 
+/// `0x81`/`0x82`/`0x83` 都必须带 1 字节占位：固件 `gh3220_frame.c` 丢弃
+/// `payload_len == 0` 的帧（真机实测）。以前 `stop_item` 手写了空 payload，
+/// 导致中止/清理从未真正下发到固件。
 #[tokio::test]
-async fn query_and_stop_use_zero_length_payloads() {
+async fn query_and_stop_use_placeholder_payloads() {
     let d = device(|frame| {
         Some(match frame.cmd {
             mpt::GET_STATUS => vec![mpt::item::NONE, 0],
@@ -423,12 +462,145 @@ async fn query_and_stop_use_zero_length_payloads() {
     session.stop_item().await.unwrap();
     session.get_status().await.unwrap();
     session.get_result().await.unwrap();
-    assert!(d
+    let commands = d.commands.lock().unwrap();
+    for frame in commands.iter() {
+        assert_eq!(
+            frame.payload,
+            vec![0x00],
+            "0x{:02X} 必须带 1 字节占位，实际 {:?}",
+            frame.cmd,
+            frame.payload
+        );
+    }
+    // 具体到 STOP_ITEM：必须真的发出去
+    assert!(commands.iter().any(|f| f.cmd == mpt::STOP_ITEM));
+}
+
+/// 失败后必须补发 `0x82`：不然固件停在采样状态，下一项的数值全部不可信。
+///
+/// 旧实现只在 `cancel` 时补停，超时/协议错路径直接返回。
+#[tokio::test]
+async fn failure_always_attempts_stop_with_placeholder() {
+    // 0x80 正常 ACK，但 0x83 永远说"仍在 running"→ 必定 idle 超时
+    let d = device(|frame| match frame.cmd {
+        mpt::SET_ITEM => Some(vec![0]),
+        mpt::GET_STATUS => Some(vec![mpt::item::BASE_NOISE, 1]),
+        mpt::STOP_ITEM => Some(vec![0]),
+        _ => None,
+    })
+    .await;
+    let cancel = AtomicBool::new(false);
+    let outcome = MptSession::new(&d.manager)
+        .run_item_tracked(mpt::item::BASE_NOISE, &cancel)
+        .await;
+    assert!(
+        matches!(outcome, Err(MptItemError::IdleTimeout { .. })),
+        "应报 IDLE_TIMEOUT，实际 {outcome:?}"
+    );
+
+    let commands = d.commands.lock().unwrap();
+    let stops: Vec<_> = commands
+        .iter()
+        .filter(|f| f.cmd == mpt::STOP_ITEM)
+        .collect();
+    assert!(!stops.is_empty(), "超时后必须补发 0x82，实际未发送");
+    for frame in stops {
+        assert_eq!(frame.payload, vec![0x00], "0x82 必须带占位字节");
+    }
+}
+
+/// `0x80` 被拒绝时不需要补停（设备明确没启动），但要给出专用判定码。
+#[tokio::test]
+async fn rejected_set_item_reports_dedicated_code_without_stop() {
+    let d = device(|frame| match frame.cmd {
+        mpt::SET_ITEM => Some(vec![1]),
+        _ => None,
+    })
+    .await;
+    let cancel = AtomicBool::new(false);
+    let outcome = MptSession::new(&d.manager)
+        .run_item_tracked(mpt::item::PPG_NOISE, &cancel)
+        .await;
+    assert!(
+        matches!(outcome, Err(MptItemError::SetItemRejected { status: 1 })),
+        "应报 SET_ITEM_REJECTED，实际 {outcome:?}"
+    );
+    assert!(!d
         .commands
         .lock()
         .unwrap()
         .iter()
-        .all(|f| f.payload.is_empty()));
+        .any(|f| f.cmd == mpt::STOP_ITEM));
+}
+
+/// 结果一直不发布（永远 0xFF）→ RESULT_UNPUBLISHED，而不是笼统的协议错误。
+#[tokio::test]
+async fn unpublished_result_maps_to_dedicated_code() {
+    let d = device(|frame| match frame.cmd {
+        mpt::SET_ITEM => Some(vec![0]),
+        mpt::GET_STATUS => Some(vec![mpt::item::NONE, 0]),
+        mpt::GET_RESULT => Some(vec![mpt::item::NONE, 0]),
+        _ => Some(vec![0]),
+    })
+    .await;
+    let cancel = AtomicBool::new(false);
+    let outcome = MptSession::new(&d.manager)
+        .run_item_tracked(mpt::item::CHIP_INIT, &cancel)
+        .await;
+    assert!(
+        matches!(outcome, Err(MptItemError::ResultUnpublished)),
+        "应报 RESULT_UNPUBLISHED，实际 {outcome:?}"
+    );
+}
+
+/// `0x83` 回的是别的测项：继续等，不判错（设备可能残留上一项状态）。
+#[tokio::test]
+async fn idle_tolerates_other_item_then_succeeds() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    let d = device(move |frame| match frame.cmd {
+        mpt::SET_ITEM => Some(vec![0]),
+        mpt::GET_STATUS => Some(if seen.fetch_add(1, Ordering::SeqCst) < 2 {
+            vec![mpt::item::CHIP_UID, 1] // 残留的上一项状态
+        } else {
+            vec![mpt::item::NONE, 0]
+        }),
+        mpt::GET_RESULT => Some(result_payload(mpt::item::BASE_NOISE, 4)),
+        _ => Some(vec![0]),
+    })
+    .await;
+    let cancel = AtomicBool::new(false);
+    let outcome = MptSession::new(&d.manager)
+        .run_item_tracked(mpt::item::BASE_NOISE, &cancel)
+        .await
+        .expect("残留其它测项状态不应导致失败");
+    assert_eq!(outcome.result.values.len(), 4);
+    assert!(outcome.contract_error.is_none());
+    assert!(outcome.sampling_ms > 0, "应记录采样耗时");
+}
+
+/// 真机 LPLCTR 返回 `n=0`：数值仍要返回（可落盘），但契约校验必须报出来。
+#[tokio::test]
+async fn zero_channel_item_returns_values_with_contract_error() {
+    let d = device(|frame| match frame.cmd {
+        mpt::SET_ITEM => Some(vec![0]),
+        mpt::GET_STATUS => Some(vec![mpt::item::NONE, 0]),
+        mpt::GET_RESULT => Some(result_payload(mpt::item::LPLCTR, 0)),
+        _ => Some(vec![0]),
+    })
+    .await;
+    let cancel = AtomicBool::new(false);
+    let outcome = MptSession::new(&d.manager)
+        .run_item_tracked(mpt::item::LPLCTR, &cancel)
+        .await
+        .expect("结果已发布，读取本身应成功");
+    assert!(outcome.result.values.is_empty());
+    match outcome.contract_error {
+        Some(MptItemError::ResultCountMismatch { expected, actual }) => {
+            assert_eq!((expected, actual), (24, 0));
+        }
+        other => panic!("应报数量不符，实际 {other:?}"),
+    }
 }
 
 #[tokio::test]

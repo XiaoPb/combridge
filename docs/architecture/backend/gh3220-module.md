@@ -226,7 +226,9 @@ base_noise_0..3,
 
 ### 配置与命令
 
-- 卡控/阈值：`src-tauri/config/factory/factory_config_GH3220.yaml`（与 GH3036 同结构）；该目录同时作为 tauri 资源打包，安装后位于 `<exe>/config/factory/`
+- 卡控/阈值：`config/factory/factory_config_GH3220.yaml`（仓库根，与 GH3036 同结构）。
+  该目录作为 tauri 资源随包发布，安装后位于 `<exe>/_up_/config/factory/`；
+  运行时按 `<exe>/config/factory` → `<exe>/_up_/config/factory` 的顺序查找，两者都支持。
 - 芯片配置：厂商 ini（**不入库**），放在产测页选择的「测试配置目录」
 - 命令：`gh3220_factory_test_{validate_config,start,stop,continue,status,get_result}`、`gh3220_parse_ini`
 - MCP：`combridge_gh3220_factory_test`（validate/status/result 只读；

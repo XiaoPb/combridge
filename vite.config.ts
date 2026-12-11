@@ -3,11 +3,18 @@ import react from "@vitejs/plugin-react";
 
 const host = process.env.TAURI_DEV_HOST;
 
+// 开发端口默认 1420（CI 与 tauri.conf.json 的 devUrl 都按它约定）。
+// 某些 Windows 机器上 1420 会落进 Hyper-V/WinNAT 的 TCP 保留区间
+// （`netsh interface ipv4 show excludedportrange protocol=tcp` 可见），
+// 此时 bind 会报 EACCES —— 用 `COM_BRIDGE_DEV_PORT` 临时换端口，
+// 不必改动仓库配置。
+const devPort = Number(process.env.COM_BRIDGE_DEV_PORT) || 1420;
+
 export default defineConfig(async () => ({
   plugins: [react()],
   clearScreen: false,
   server: {
-    port: 1420,
+    port: devPort,
     strictPort: true,
     host: host || false,
     hmr: host

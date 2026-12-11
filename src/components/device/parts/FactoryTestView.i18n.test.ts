@@ -163,9 +163,8 @@ describe('产测页渲染不出现原始 key', () => {
       ns: [ns, 'common'],
       defaultNS: 'common',
       resources: { [lang]: { [ns]: data } },
-      initImmediate: false,
       returnNull: false,
-    } satisfies Parameters<typeof i18next.init>[0]);
+    });
     return keys.map((key) => i18next.t(key, { ns, defaultValue: key }));
   }
 
